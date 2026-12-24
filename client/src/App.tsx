@@ -9,6 +9,7 @@ import {
   Gauge,
   Zap,
   Layers,
+  Timer,
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
@@ -25,6 +26,7 @@ import { INSTRUMENT_PRESETS } from './audio/instrumentPresets';
 import { BUILTIN_LESSONS } from './data/curriculum';
 import { AudioBar } from './components/AudioBar';
 import { TunerView } from './components/TunerView';
+import { MetronomeView } from './components/MetronomeView';
 import { PracticeView } from './components/PracticeView';
 import { SpeedTrainerView } from './components/SpeedTrainerView';
 import { ChordTrainerView } from './components/ChordTrainerView';
@@ -38,6 +40,7 @@ type TabId =
   | 'lessons'
   | 'speed'
   | 'chords'
+  | 'metronome'
   | 'tuner'
   | 'freeplay'
   | 'progress'
@@ -52,6 +55,7 @@ const TABS: {
   { id: 'lessons', label: 'Уроки', icon: BookOpen },
   { id: 'speed', label: 'Скорость', icon: Zap },
   { id: 'chords', label: 'Аккорды', icon: Layers },
+  { id: 'metronome', label: 'Метроном', icon: Timer },
   { id: 'tuner', label: 'Тюнер', icon: Gauge },
   { id: 'freeplay', label: 'Свободно', icon: Waves },
   { id: 'songs', label: 'Песни / GP', icon: Music },
@@ -273,6 +277,16 @@ export function App() {
             settings={settings}
             onConnect={() => void audio.start()}
             onSessionSaved={() => void refreshData()}
+          />
+        )}
+
+        {activeTab === 'metronome' && (
+          <MetronomeView
+            frame={audio.frame}
+            connected={audio.connected}
+            settings={settings}
+            onConnect={() => void audio.start()}
+            onUpdateSettings={handleUpdateSettings}
           />
         )}
 
