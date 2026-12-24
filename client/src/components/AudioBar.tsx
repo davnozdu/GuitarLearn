@@ -32,6 +32,7 @@ interface AudioBarProps {
   onSelectGuitarType: (guitarType: GuitarType) => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   isGuitarTuned?: boolean;
+  rawAudioVerified?: boolean | null;
   onOpenTuneWizard?: () => void;
 }
 
@@ -49,6 +50,7 @@ export const AudioBar: React.FC<AudioBarProps> = ({
   onSelectGuitarType,
   onUpdateSettings,
   isGuitarTuned = false,
+  rawAudioVerified = null,
   onOpenTuneWizard,
 }) => {
   const levelPct = Math.min(100, Math.round(frame.rms * 450));
@@ -174,6 +176,22 @@ export const AudioBar: React.FC<AudioBarProps> = ({
         <div className="flex flex-wrap items-center gap-2.5 flex-1 justify-end">
           {/* VU Meter with noise-gate marker */}
           <div className="flex items-center gap-2">
+            {connected && rawAudioVerified !== null && (
+              <span
+                className={`hidden md:inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                  rawAudioVerified
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                }`}
+                title={
+                  rawAudioVerified
+                    ? 'Браузерное шумоподавление и AGC отключены — чистый сырой звук гитары!'
+                    : 'Внимание: браузер/ОС оставили шумодав включённым — отключите «Изоляцию голоса» в системном меню микрофона.'
+                }
+              >
+                {rawAudioVerified ? 'Шумодав: ВЫКЛ ✓' : 'Шумодав ОС активен!'}
+              </span>
+            )}
             <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <div className="relative h-2.5 w-24 sm:w-32 overflow-hidden rounded-full bg-slate-800">
               <div

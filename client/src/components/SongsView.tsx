@@ -46,7 +46,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
   onPracticeLesson,
 }) => {
   const [songQuery, setSongQuery] = useState('');
-  const [songDiffFilter, setSongDiffFilter] = useState<'all' | 'beginner' | 'easy'>('all');
+  const [songDiffFilter, setSongDiffFilter] = useState<'all' | 'beginner' | 'easy' | 'intermediate'>('all');
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiDifficulty, setAiDifficulty] = useState<DifficultyLevel>('beginner');
   const [aiNoteCount, setAiNoteCount] = useState(16);
@@ -274,7 +274,8 @@ export const SongsView: React.FC<SongsViewProps> = ({
                   ['all', 'Все'],
                   ['beginner', 'С нуля'],
                   ['easy', 'Лёгкие'],
-                ] as ['all' | 'beginner' | 'easy', string][]
+                  ['intermediate', 'Сложнее'],
+                ] as ['all' | 'beginner' | 'easy' | 'intermediate', string][]
               ).map(([d, label]) => (
                 <button
                   key={d}
@@ -320,10 +321,16 @@ export const SongsView: React.FC<SongsViewProps> = ({
                       className={`rounded px-1.5 py-0.5 font-semibold ${
                         song.difficulty === 'beginner'
                           ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-sky-500/15 text-sky-300'
+                          : song.difficulty === 'easy'
+                            ? 'bg-sky-500/15 text-sky-300'
+                            : 'bg-purple-500/15 text-purple-300'
                       }`}
                     >
-                      {song.difficulty === 'beginner' ? 'С нуля' : 'Лёгкая'}
+                      {song.difficulty === 'beginner'
+                        ? 'С нуля'
+                        : song.difficulty === 'easy'
+                          ? 'Лёгкая'
+                          : 'Сложнее'}
                     </span>
                     <span>{song.steps.length} нот</span>
                     <span>• {song.bpm} BPM</span>
@@ -440,7 +447,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
             </div>
             <div>
               <h2 className="text-lg font-bold text-white">
-                Импорт табулатур Guitar Pro (.gp3, .gp4, .gp5, .gpx, .gp)
+                Импорт табулатур Guitar Pro и MusicXML (.gp5, .gpx, .gp, .xml, .mxl)
               </h2>
               <p className="text-xs text-slate-300 mt-0.5 max-w-2xl">
                 Загрузите любой файл Guitar Pro — сервер разберёт дорожки, определит лады, струны, темп и подскажет пальцы. После импорта можно учить песню по частям (петля A–B + замедление)!
@@ -454,7 +461,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
               {importingGp ? 'Разбираю файл...' : 'Загрузить Guitar Pro'}
               <input
                 type="file"
-                accept=".gp,.gp3,.gp4,.gp5,.gpx,.xml,.tex"
+                accept=".gp,.gp3,.gp4,.gp5,.gpx,.xml,.mxl,.tex"
                 onChange={handleImportGuitarPro}
                 disabled={importingGp}
                 className="hidden"

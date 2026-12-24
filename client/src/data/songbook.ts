@@ -1,10 +1,12 @@
 import type { Lesson } from '../../../shared/types';
+import { EXTRA_SONGBOOK } from './songbookExtra';
 
 /**
- * Curated collection of 15 well-known, 100% public-domain / traditional melodies & guitar pieces
- * arranged specifically for beginners (automatically transposes +5 for Guitalele!).
+ * Curated collection of 40+ well-known, 100% public-domain / traditional melodies & guitar pieces
+ * ordered progressively from Day-1 easy melodies to world classical & blues/rock hits
+ * (automatically transposes +5 for Guitalele!).
  */
-export const STARTER_SONGBOOK: Lesson[] = [
+const CORE_SONGBOOK: Lesson[] = [
   {
     id: 'song-jingle-bells',
     title: 'Jingle Bells (Джингл Беллз)',
@@ -668,3 +670,14 @@ export const STARTER_SONGBOOK: Lesson[] = [
     ],
   },
 ];
+
+// Combine and order progressively: beginner -> easy -> intermediate
+const DIFF_ORDER: Record<Lesson['difficulty'], number> = {
+  beginner: 0,
+  easy: 1,
+  intermediate: 2,
+};
+
+export const STARTER_SONGBOOK: Lesson[] = [...CORE_SONGBOOK, ...EXTRA_SONGBOOK].sort(
+  (a, b) => DIFF_ORDER[a.difficulty] - DIFF_ORDER[b.difficulty]
+);

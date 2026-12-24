@@ -170,24 +170,53 @@ export class GuitarAudioEngine {
       );
     }
 
-    const baseConstraints: MediaTrackConstraints = {
+    // Critical for guitar: disable ALL browser voice processing (standard + legacy Chromium flags)
+    // so sustained guitar notes & gentle plucks are NEVER suppressed!
+    const rawNoProcess: MediaTrackConstraints & Record<string, unknown> = {
       echoCancellation: false,
       noiseSuppression: false,
       autoGainControl: false,
-      channelCount: { ideal: 2 },
+      googEchoCancellation: false,
+      googNoiseSuppression: false,
+      googAutoGainControl: false,
+      googHighpassFilter: false,
     };
 
-    const constraints: MediaStreamConstraints = {
+    const fullConstraints: MediaStreamConstraints = {
       audio: deviceId
-        ? { ...baseConstraints, deviceId: { ideal: deviceId } }
-        : baseConstraints,
+        ? { ...rawNoProcess, channelCount: { ideal: 2 }, deviceId: { ideal: deviceId } }
+        : { ...rawNoProcess, channelCount: { ideal: 2 } },
       video: false,
     };
 
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia(constraints);
+      this.stream = await navigator.mediaDevices.getUserMedia(fullConstraints);
     } catch {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      // Fallback 1: drop channelCount/deviceId, STILL keep noiseSuppression/AGC/EC strictly OFF!
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+          video: false,
+        });
+      } catch {
+        this.stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      }
+    }
+
+    // Double-enforce raw audio constraints on active track where supported
+    const audioTrack = this.stream.getAudioTracks()[0];
+    if (audioTrack?.applyConstraints) {
+      audioTrack
+        .applyConstraints({
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        })
+        .catch(() => {});
     }
 
     const AudioCtx =
@@ -226,7 +255,8 @@ export class GuitarAudioEngine {
       new ArrayBuffer(this.analyser.frequencyBinCount * 4)
     );
     this.detector = PitchDetector.forFloat32Array(this.analyser.fftSize);
-    this.detector.minVolumeDecibels = -45;
+    // -58 dB allows quiet nylon/guitalele sustained notes to ring naturally without cutting off
+    this.detector.minVolumeDecibels = -58;
 
     this.connectRouting();
     this.loop();
@@ -428,6 +458,17 @@ export class GuitarAudioEngine {
 
   isRunning(): boolean {
     return this.stream !== null;
+  }
+
+  /** Returns true if browser confirmed noiseSuppression is disabled on active mic track */
+  isBrowserNoiseSuppressionOff(): boolean | null {
+    const track = this.stream?.getAudioTracks()[0];
+    if (!track?.getSettings) return null;
+    const s = track.getSettings();
+    if (typeof s.noiseSuppression === 'boolean') {
+      return s.noiseSuppression === false;
+    }
+    return null;
   }
 
   stop(): void {

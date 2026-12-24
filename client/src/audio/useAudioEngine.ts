@@ -31,6 +31,7 @@ export function useAudioEngine(settings: UserSettings) {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [frame, setFrame] = useState<PitchFrame>(EMPTY_FRAME);
   const [isRecording, setIsRecording] = useState(false);
+  const [rawAudioVerified, setRawAudioVerified] = useState<boolean | null>(null);
 
   if (!engineRef.current) {
     engineRef.current = new GuitarAudioEngine();
@@ -80,6 +81,7 @@ export function useAudioEngine(settings: UserSettings) {
         if (deviceId !== undefined) {
           setSelectedDeviceId(deviceId);
         }
+        setRawAudioVerified(engine.isBrowserNoiseSuppressionOff());
         setConnected(true);
       } catch (err) {
         setConnected(false);
@@ -99,6 +101,7 @@ export function useAudioEngine(settings: UserSettings) {
     engineRef.current?.stop();
     setConnected(false);
     setIsRecording(false);
+    setRawAudioVerified(null);
     setFrame(EMPTY_FRAME);
   }, []);
 
@@ -130,6 +133,7 @@ export function useAudioEngine(settings: UserSettings) {
     selectedDeviceId,
     frame,
     isRecording,
+    rawAudioVerified,
     start,
     stop,
     switchDevice,

@@ -289,6 +289,7 @@ export function App() {
           onSelectGuitarType={(gt) => void handleSelectGuitarType(gt)}
           onUpdateSettings={handleUpdateSettings}
           isGuitarTuned={isGuitarTuned}
+          rawAudioVerified={audio.rawAudioVerified}
           onOpenTuneWizard={handleOpenTuneWizard}
         />
 

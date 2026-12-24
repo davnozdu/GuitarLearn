@@ -354,16 +354,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <input
               type="range"
-              min={0.004}
-              max={0.08}
-              step={0.002}
+              min={0.001}
+              max={0.06}
+              step={0.001}
               value={settings.noiseGate}
               onChange={(e) => onUpdateSettings({ noiseGate: Number(e.target.value) })}
               className="w-full accent-emerald-400"
             />
-            <p className="text-[11px] text-slate-500">
-              Увеличьте, если микрофон ловит шум комнаты; уменьшите, если тихо слышно гитару.
-            </p>
+            <div className="flex items-center justify-between text-[11px] text-slate-500">
+              <span>Поставьте минимум (1), если тихие ноты обрезаются.</span>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ noiseGate: 0.001 })}
+                className="text-sky-400 hover:text-sky-300 underline cursor-pointer"
+              >
+                Отключить гейт (мин.)
+              </button>
+            </div>
           </div>
 
           <div>
