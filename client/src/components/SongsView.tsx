@@ -15,6 +15,8 @@ import {
   Loader2,
   Download,
   Wand2,
+  AudioWaveform,
+  Cpu,
 } from 'lucide-react';
 import type {
   DifficultyLevel,
@@ -27,6 +29,10 @@ import type {
 import { FINGER_INFO, fretToNoteName } from '../audio/musicTheory';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { playFretNote } from '../audio/synth';
+import {
+  transcribeAudioWithSpotifyAI,
+  type SpotifyBasicPitchResult,
+} from '../audio/basicPitchEngine';
 import { Fretboard } from './Fretboard';
 import { api } from '../api/client';
 
@@ -68,6 +74,13 @@ export const SongsView: React.FC<SongsViewProps> = ({
   const [textNotesBpm, setTextNotesBpm] = useState(84);
   const [convertedSteps, setConvertedSteps] = useState<NoteStep[]>([]);
   const [convertingNotes, setConvertingNotes] = useState(false);
+  const [spotifyRunning, setSpotifyRunning] = useState(false);
+  const [spotifyPct, setSpotifyPct] = useState(0);
+  const [spotifyStage, setSpotifyStage] = useState('');
+  const [spotifyResult, setSpotifyResult] = useState<{
+    title: string;
+    data: SpotifyBasicPitchResult;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -252,6 +265,76 @@ export const SongsView: React.FC<SongsViewProps> = ({
       setConvertedSteps([]);
       setTextNotesInput('');
       setTextNotesTitle('');
+      onSongsChanged();
+      onPracticeLesson(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка сохранения');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSpotifyAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSpotifyRunning(true);
+    setSpotifyPct(5);
+    setSpotifyStage('Подготовка аудио...');
+    setSpotifyResult(null);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await transcribeAudioWithSpotifyAI(file, {
+        semitoneOffset: preset.tuningOffset + (settings.capoFret || 0),
+        maxNotes: 96,
+        onProgress: (pct, stage) => {
+          setSpotifyPct(pct);
+          setSpotifyStage(stage);
+        },
+      });
+      if (res.guitarSteps.length === 0) {
+        setError('Нейросеть Spotify не нашла чётких гитарных нот в этом файле. Попробуйте запись чище.');
+      } else {
+        const baseName = file.name.replace(/\.[^.]+$/, '');
+        setSpotifyResult({ title: baseName, data: res });
+        setNotice(
+          `Spotify Basic Pitch распознал ${res.notes.length} полифонических нот (${res.guitarSteps.length} шагов табулатуры)!`
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `Ошибка Spotify Basic Pitch: ${err.message}`
+          : 'Не удалось распознать аудиофайл'
+      );
+    } finally {
+      setSpotifyRunning(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveSpotifySong = async () => {
+    if (!spotifyResult) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const created = await api.createCustomSong({
+        title: `🎧 ${spotifyResult.title}`,
+        subtitle: `Spotify Basic Pitch AI • ${spotifyResult.data.guitarSteps.length} нот • ~${spotifyResult.data.estimatedBpm} BPM`,
+        category: 'custom',
+        difficulty: 'easy',
+        bpm: spotifyResult.data.estimatedBpm,
+        description: `Снято нейросетью Spotify Basic Pitch прямо на вашем устройстве.${
+          spotifyResult.data.detectedChords.length > 0
+            ? ` Найденные аккорды: ${spotifyResult.data.detectedChords.join(' → ')}.`
+            : ''
+        }`,
+        tips: [
+          'Начните с 50% или 75% темпа в режиме ожидания, чтобы спокойно выучить снятую мелодию.',
+        ],
+        steps: spotifyResult.data.guitarSteps,
+      });
+      setSpotifyResult(null);
       onSongsChanged();
       onPracticeLesson(created.id);
     } catch (err) {
@@ -656,6 +739,131 @@ export const SongsView: React.FC<SongsViewProps> = ({
           {error}
         </div>
       )}
+
+      {/* On-Device Spotify Basic Pitch Neural Network: Audio (MP3/WAV/M4A) -> Guitar Tabs & MIDI! */}
+      <div className="rounded-2xl border border-emerald-500/35 bg-gradient-to-r from-emerald-950/55 via-slate-900/85 to-teal-950/45 p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 shrink-0">
+              <AudioWaveform className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-300 mb-1">
+                <Cpu className="w-3 h-3" />
+                Нейросеть Spotify Basic Pitch • 100% на вашем устройстве
+              </div>
+              <h2 className="text-lg font-bold text-white">
+                Аудио (MP3 / WAV / M4A) → Гитарная табулатура и MIDI
+              </h2>
+              <p className="text-xs text-slate-300 mt-0.5 max-w-2xl">
+                Загрузите запись гитары (до 60 сек) — полифоническая нейросеть от Spotify прямо в вашем браузере снимет ноты, аккорды и бенды и разложит их на удобные лады!
+              </p>
+            </div>
+          </div>
+
+          <label className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-black text-slate-950 hover:bg-emerald-400 shadow-lg shadow-emerald-500/20 cursor-pointer shrink-0">
+            {spotifyRunning ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Upload className="w-4 h-4" />
+            )}
+            {spotifyRunning ? `Анализ ${spotifyPct}%...` : 'Загрузить MP3 / WAV / M4A'}
+            <input
+              type="file"
+              accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm"
+              onChange={handleSpotifyAudioUpload}
+              disabled={spotifyRunning}
+              className="hidden"
+            />
+          </label>
+        </div>
+
+        {spotifyRunning && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs text-emerald-200">
+              <span>{spotifyStage}</span>
+              <span className="font-mono font-bold">{spotifyPct}%</span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-400 to-sky-400 transition-all duration-150"
+                style={{ width: `${spotifyPct}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {spotifyResult && (
+          <div className="rounded-2xl border border-emerald-400/40 bg-slate-950/85 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-bold text-white">
+                  🎧 {spotifyResult.title}
+                </div>
+                <div className="text-xs text-slate-400 mt-0.5">
+                  Снято нот: <strong className="text-emerald-300">{spotifyResult.data.notes.length}</strong> •
+                  Шагов табулатуры: <strong className="text-white">{spotifyResult.data.guitarSteps.length}</strong> •
+                  Темп: <strong className="text-sky-300">~{spotifyResult.data.estimatedBpm} BPM</strong> •
+                  Диапазон: {spotifyResult.data.pitchRange}
+                  {spotifyResult.data.bendCount > 0 && ` • Бендов: ${spotifyResult.data.bendCount}`}
+                </div>
+                {spotifyResult.data.detectedChords.length > 0 && (
+                  <div className="text-xs text-amber-300 mt-1">
+                    Обнаруженные аккорды: <strong>{spotifyResult.data.detectedChords.join(' → ')}</strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const beatMs = Math.round((60 / Math.max(45, spotifyResult.data.estimatedBpm)) * 1000);
+                    spotifyResult.data.guitarSteps.slice(0, 24).forEach((st, idx) => {
+                      window.setTimeout(() => {
+                        playFretNote(
+                          st.string,
+                          st.fret,
+                          settings.referenceVolume,
+                          preset.synthTimbre,
+                          preset.tuningOffset
+                        );
+                      }, idx * beatMs);
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-sky-400" />
+                  Послушать
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleDownloadMidi(
+                      spotifyResult.title,
+                      spotifyResult.data.estimatedBpm,
+                      spotifyResult.data.guitarSteps
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Скачать MIDI
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveSpotifySong()}
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-1.5 text-xs font-black text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  Сохранить и учить
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Text Notes -> Guitar Tablature + MIDI Exporter */}
       <div className="rounded-2xl border border-amber-500/30 bg-slate-900/75 p-5 space-y-3.5">

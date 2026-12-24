@@ -7,6 +7,7 @@ import {
   Square,
   Timer,
   Music2,
+  Camera,
 } from 'lucide-react';
 import type { NoteStep, UserSettings } from '../../../shared/types';
 import {
@@ -30,6 +31,7 @@ import { playFretNote, playMetronomeClick, playSuccessPing } from '../audio/synt
 import { Fretboard } from './Fretboard';
 import { ChordBox } from './ChordBox';
 import { StrumTrainerPanel } from './StrumTrainerPanel';
+import { HandMonitorPip } from './HandMonitorPip';
 import { api } from '../api/client';
 
 interface ChordTrainerViewProps {
@@ -89,6 +91,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
   const [holdProgress, setHoldProgress] = useState(0);
   const [hitFlashKey, setHitFlashKey] = useState(0);
   const [strumSuccessToast, setStrumSuccessToast] = useState(false);
+  const [handCameraEnabled, setHandCameraEnabled] = useState(false);
 
   const holdStartRef = useRef<number | null>(null);
   const cooldownUntilRef = useRef<number>(0);
@@ -310,29 +313,53 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
-          {(
-            [
-              ['strum', 'Бой (Хромаграмма)'],
-              ['righthand', 'Ритм боя (↓ ↑)'],
-              ['arpeggio', 'Проверка перебором'],
-              ['progression', 'Смена аккордов'],
-            ] as [ChordMode, string][]
-          ).map(([m, label]) => (
-            <button
-              key={m}
-              onClick={() => setMode(m)}
-              className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
-                mode === m
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setHandCameraEnabled((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              handCameraEnabled
+                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700'
+            }`}
+            title="Включить автоматическую проверку пальцев и запястья через камеру"
+          >
+            <Camera className="w-3.5 h-3.5 text-emerald-400" />
+            Контроль рук
+          </button>
+
+          <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+            {(
+              [
+                ['strum', 'Бой (Хромаграмма)'],
+                ['righthand', 'Ритм боя (↓ ↑)'],
+                ['arpeggio', 'Проверка перебором'],
+                ['progression', 'Смена аккордов'],
+              ] as [ChordMode, string][]
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                className={`rounded-lg px-3 py-1.5 font-semibold transition cursor-pointer ${
+                  mode === m
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
+
+      {/* Automatic Hand & Finger Camera Monitor inside Chord Trainer */}
+      <HandMonitorPip
+        enabled={handCameraEnabled}
+        frame={frame}
+        micConnected={connected}
+        settings={settings}
+        onClose={() => setHandCameraEnabled(false)}
+      />
 
       {/* Chord Picker OR Progression Picker */}
       {mode !== 'progression' ? (

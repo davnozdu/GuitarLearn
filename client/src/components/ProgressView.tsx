@@ -16,6 +16,7 @@ import {
   Trophy,
   Download,
   Send,
+  AudioWaveform,
 } from 'lucide-react';
 import type {
   AiAnalysisResponse,
@@ -25,6 +26,11 @@ import type {
   RecordingItem,
   UserSettings,
 } from '../../../shared/types';
+import {
+  transcribeAudioWithSpotifyAI,
+  type SpotifyBasicPitchResult,
+} from '../audio/basicPitchEngine';
+import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { api } from '../api/client';
 
 interface ProgressViewProps {
@@ -111,6 +117,44 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const [diaryLesson, setDiaryLesson] = useState('');
   const [savingDiary, setSavingDiary] = useState(false);
   const [notifMsg, setNotifMsg] = useState<string | null>(null);
+
+  // On-device Spotify Basic Pitch Take X-Ray analysis per recording
+  const [xrayByRecId, setXrayByRecId] = useState<
+    Record<string, { loading: boolean; pct: number; data?: SpotifyBasicPitchResult; error?: string }>
+  >({});
+
+  const handleRunSpotifyXray = async (rec: RecordingItem) => {
+    setXrayByRecId((prev) => ({
+      ...prev,
+      [rec.id]: { loading: true, pct: 5 },
+    }));
+    try {
+      const preset = INSTRUMENT_PRESETS[settings.guitarType];
+      const data = await transcribeAudioWithSpotifyAI(rec.audioUrl, {
+        semitoneOffset: preset.tuningOffset + (settings.capoFret || 0),
+        maxNotes: 120,
+        onProgress: (pct) => {
+          setXrayByRecId((prev) => ({
+            ...prev,
+            [rec.id]: { ...prev[rec.id], loading: true, pct },
+          }));
+        },
+      });
+      setXrayByRecId((prev) => ({
+        ...prev,
+        [rec.id]: { loading: false, pct: 100, data },
+      }));
+    } catch (err) {
+      setXrayByRecId((prev) => ({
+        ...prev,
+        [rec.id]: {
+          loading: false,
+          pct: 0,
+          error: err instanceof Error ? err.message : 'Ошибка анализа записи',
+        },
+      }));
+    }
+  };
 
   const handleAnalyzeProgress = async () => {
     setAiLoading(true);
@@ -708,49 +752,119 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           </p>
         ) : (
           <div className="space-y-3">
-            {recordings.map((rec) => (
-              <div
-                key={rec.id}
-                className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="font-semibold text-sm text-white truncate">
-                    {rec.lessonTitle}
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                    <span>{new Date(rec.createdAt).toLocaleString('ru-RU')}</span>
-                    <span>• {Math.round(rec.durationSec)} сек</span>
-                    <span>• {rec.bpm} BPM</span>
-                    {rec.accuracy !== null && (
-                      <span className="text-emerald-400 font-semibold">
-                        • Точность {rec.accuracy}%
-                      </span>
-                    )}
-                    {rec.avgClarity !== null && (
-                      <span className="text-sky-400">
-                        • Чистота {Math.round(rec.avgClarity * 100)}%
-                      </span>
-                    )}
-                  </div>
-                </div>
+            {recordings.map((rec) => {
+              const xray = xrayByRecId[rec.id];
+              return (
+                <div
+                  key={rec.id}
+                  className="rounded-2xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-white truncate">
+                        {rec.lessonTitle}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                        <span>{new Date(rec.createdAt).toLocaleString('ru-RU')}</span>
+                        <span>• {Math.round(rec.durationSec)} сек</span>
+                        <span>• {rec.bpm} BPM</span>
+                        {rec.accuracy !== null && (
+                          <span className="text-emerald-400 font-semibold">
+                            • Точность {rec.accuracy}%
+                          </span>
+                        )}
+                        {rec.avgClarity !== null && (
+                          <span className="text-sky-400">
+                            • Чистота {Math.round(rec.avgClarity * 100)}%
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <audio
-                    controls
-                    preload="none"
-                    src={rec.audioUrl}
-                    className="h-9 max-w-[260px]"
-                  />
-                  <button
-                    onClick={() => handleDeleteRecording(rec.id)}
-                    className="rounded-lg border border-slate-800 p-2 text-slate-400 hover:border-rose-500/40 hover:text-rose-400 cursor-pointer"
-                    title="Удалить запись"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <audio
+                        controls
+                        preload="none"
+                        src={rec.audioUrl}
+                        className="h-9 max-w-[230px]"
+                      />
+                      <button
+                        onClick={() => void handleRunSpotifyXray(rec)}
+                        disabled={xray?.loading}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer disabled:opacity-60"
+                        title="Разобрать этот дубль полифонической нейросетью Spotify Basic Pitch на вашем устройстве"
+                      >
+                        {xray?.loading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <AudioWaveform className="w-3.5 h-3.5" />
+                        )}
+                        {xray?.loading ? `${xray.pct}%` : 'Spotify AI'}
+                      </button>
+                      <button
+                        onClick={() => handleDeleteRecording(rec.id)}
+                        className="rounded-lg border border-slate-800 p-2 text-slate-400 hover:border-rose-500/40 hover:text-rose-400 cursor-pointer"
+                        title="Удалить запись"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {xray?.error && (
+                    <div className="text-xs text-rose-300">{xray.error}</div>
+                  )}
+
+                  {xray?.data && (
+                    <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/25 p-3 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center gap-3 text-slate-200">
+                        <span className="font-bold text-emerald-300">
+                          🎧 Рентген дубля (Spotify Basic Pitch):
+                        </span>
+                        <span>
+                          Распознано нот: <strong className="text-white">{xray.data.notes.length}</strong>
+                        </span>
+                        <span>
+                          Темп: <strong className="text-sky-300">~{xray.data.estimatedBpm} BPM</strong>
+                        </span>
+                        <span>
+                          Полифония: <strong className="text-amber-300">до {xray.data.maxPolyphony} струн</strong>
+                        </span>
+                        <span>
+                          Диапазон: <strong>{xray.data.pitchRange}</strong>
+                        </span>
+                        <span>
+                          Уверенность: <strong className="text-emerald-400">{xray.data.avgConfidence}%</strong>
+                        </span>
+                      </div>
+                      {xray.data.detectedChords.length > 0 && (
+                        <div className="text-amber-200">
+                          Услышанные аккорды:{' '}
+                          <strong>{xray.data.detectedChords.join(' → ')}</strong>
+                        </div>
+                      )}
+                      {xray.data.notes.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {xray.data.notes.slice(0, 20).map((n, idx) => (
+                            <span
+                              key={idx}
+                              className="rounded bg-slate-900 border border-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-300"
+                            >
+                              {n.noteName} ({n.ruNoteName})
+                            </span>
+                          ))}
+                          {xray.data.notes.length > 20 && (
+                            <span className="text-[10px] text-slate-500 self-center">
+                              +{xray.data.notes.length - 20} нот
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -28,6 +28,7 @@ import {
   Flame,
   Star,
   Radio,
+  Camera,
 } from 'lucide-react';
 import type {
   AiAnalysisResponse,
@@ -74,6 +75,7 @@ import { Fretboard } from './Fretboard';
 import { TabHighway } from './TabHighway';
 import { StaffHighway } from './StaffNotation';
 import { LeftHandGuide } from './LeftHandGuide';
+import { HandMonitorPip } from './HandMonitorPip';
 import { api } from '../api/client';
 
 interface PracticeViewProps {
@@ -204,6 +206,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [zenMode, setZenMode] = useState(false);
   const [groovePattern, setGroovePattern] = useState<DrumPatternId>('click');
   const [backingBandEnabled, setBackingBandEnabled] = useState(false);
+  const [handCameraEnabled, setHandCameraEnabled] = useState(false);
   const [adaptiveTempoEnabled, setAdaptiveTempoEnabled] = useState(true);
   const [adaptiveNotice, setAdaptiveNotice] = useState<string | null>(null);
   const [comboCount, setComboCount] = useState(0);
@@ -1205,6 +1208,19 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 </button>
 
                 <button
+                  onClick={() => setHandCameraEnabled((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-sm font-medium transition cursor-pointer ${
+                    handCameraEnabled
+                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                      : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+                  }`}
+                  title="Автоматически проверяет постановку пальцев и запястья через камеру прямо во время игры"
+                >
+                  <Camera className="w-4 h-4 text-emerald-400" />
+                  <span className="hidden sm:inline">Руки</span>
+                </button>
+
+                <button
                   onClick={() => setZenMode(true)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-sm font-medium text-emerald-300 hover:bg-slate-700 cursor-pointer"
                   title="Развернуть только табулатуру и гриф на весь экран (удобно на пюпитре или планшете)"
@@ -1526,6 +1542,15 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               )}
             </div>
           )}
+
+          {/* Real-time On-Device Automatic Hand & Finger Monitor (PiP Camera) */}
+          <HandMonitorPip
+            enabled={handCameraEnabled}
+            frame={frame}
+            micConnected={connected}
+            settings={settings}
+            onClose={() => setHandCameraEnabled(false)}
+          />
 
           {/* Real-time Smart Mentor Feedback Banner + Visual Left-Hand Guide */}
           {currentStep && !finishedSummary && (

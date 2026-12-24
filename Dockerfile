@@ -7,10 +7,11 @@ RUN npm --prefix client ci
 COPY client ./client
 RUN npm --prefix client run build
 
-# Bundle on-device MediaPipe WASM runtime & lightweight Hand + Pose models right into the image
-# so Posture Coach works 100% locally in LAN without external internet dependencies!
-RUN mkdir -p /app/client/dist/mediapipe/wasm /app/client/dist/mediapipe/models \
+# Bundle on-device MediaPipe WASM runtime + Hand/Pose models AND Spotify Basic Pitch (~1MB) model
+# right into the Docker image so ALL neural networks run 100% locally in LAN without internet!
+RUN mkdir -p /app/client/dist/mediapipe/wasm /app/client/dist/mediapipe/models /app/client/dist/basic-pitch \
  && cp /app/client/node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_* /app/client/dist/mediapipe/wasm/ \
+ && cp -r /app/client/node_modules/@spotify/basic-pitch/model /app/client/dist/basic-pitch/model \
  && wget -qO /app/client/dist/mediapipe/models/hand_landmarker.task \
       "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" \
  && wget -qO /app/client/dist/mediapipe/models/pose_landmarker_lite.task \
