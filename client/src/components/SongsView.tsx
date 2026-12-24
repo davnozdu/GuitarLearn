@@ -13,6 +13,8 @@ import {
   BookOpenCheck,
   Sparkles,
   Loader2,
+  Download,
+  Wand2,
 } from 'lucide-react';
 import type {
   DifficultyLevel,
@@ -59,7 +61,13 @@ export const SongsView: React.FC<SongsViewProps> = ({
   const [steps, setSteps] = useState<NoteStep[]>([]);
   const [saving, setSaving] = useState(false);
   const [importingGp, setImportingGp] = useState(false);
+  const [importingMidi, setImportingMidi] = useState(false);
   const [gpPreview, setGpPreview] = useState<GuitarProParseResult | null>(null);
+  const [textNotesInput, setTextNotesInput] = useState('');
+  const [textNotesTitle, setTextNotesTitle] = useState('');
+  const [textNotesBpm, setTextNotesBpm] = useState(84);
+  const [convertedSteps, setConvertedSteps] = useState<NoteStep[]>([]);
+  const [convertingNotes, setConvertingNotes] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -161,6 +169,93 @@ export const SongsView: React.FC<SongsViewProps> = ({
       onPracticeLesson(created.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка сохранения дорожки');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleImportMidi = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportingMidi(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const parsed = await api.importMidi(file);
+      setGpPreview(parsed);
+      setNotice(`MIDI разобран: найдено дорожек ${parsed.tracks.length}. Выберите дорожку ниже!`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось импортировать MIDI-файл');
+    } finally {
+      setImportingMidi(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleConvertTextNotes = async (overrideText?: string) => {
+    const raw = (overrideText ?? textNotesInput).trim();
+    if (!raw) {
+      setError('Введите ноты (например: Ми4 Фа#4 Соль4 Ля4 Си4 или E4 F#4 G4 A4 B4).');
+      return;
+    }
+    setConvertingNotes(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.convertTextNotes(raw);
+      setConvertedSteps(res.steps);
+      setNotice(`Сконвертировано ${res.steps.length} нот в удобную гитарную табулатуру!`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка конвертации нот');
+    } finally {
+      setConvertingNotes(false);
+    }
+  };
+
+  const handleDownloadMidi = async (
+    songTitle: string,
+    songBpm: number,
+    songSteps: NoteStep[]
+  ) => {
+    try {
+      const blob = await api.exportMidiBlob({
+        title: songTitle,
+        bpm: songBpm,
+        steps: songSteps,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${songTitle.replace(/[^a-zA-Z0-9а-яА-Я_-]+/g, '_').slice(0, 40) || 'song'}.mid`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка экспорта MIDI');
+    }
+  };
+
+  const handleSaveConvertedSong = async () => {
+    if (convertedSteps.length === 0) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const created = await api.createCustomSong({
+        title: textNotesTitle.trim() || 'Конвертация из нот',
+        subtitle: `Из текстовых нот • ${convertedSteps.length} нот`,
+        category: 'custom',
+        difficulty: 'beginner',
+        bpm: textNotesBpm,
+        description: 'Автоматически сконвертировано в гитарную табулатуру из текстовых нот.',
+        tips: ['Алгоритм подобрал наиболее удобные лады и пальцы для начинающих.'],
+        steps: convertedSteps,
+      });
+      setConvertedSteps([]);
+      setTextNotesInput('');
+      setTextNotesTitle('');
+      onSongsChanged();
+      onPracticeLesson(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка сохранения');
     } finally {
       setSaving(false);
     }
@@ -335,13 +430,22 @@ export const SongsView: React.FC<SongsViewProps> = ({
                     <span>{song.steps.length} нот</span>
                     <span>• {song.bpm} BPM</span>
                   </div>
-                  <button
-                    onClick={() => onPracticeLesson(song.id)}
-                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer shrink-0"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    Учить
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => void handleDownloadMidi(song.title, song.bpm, song.steps)}
+                      className="rounded-xl border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-sky-300 hover:border-sky-500/40 cursor-pointer"
+                      title="Скачать как MIDI (.mid)"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => onPracticeLesson(song.id)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      Учить
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -438,7 +542,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
         </div>
       </div>
 
-      {/* Guitar Pro Import Banner */}
+      {/* Guitar Pro, MusicXML & MIDI (.mid) Import Banner */}
       <div className="rounded-2xl border border-sky-500/30 bg-gradient-to-r from-sky-950/60 via-slate-900/80 to-emerald-950/40 p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -447,18 +551,30 @@ export const SongsView: React.FC<SongsViewProps> = ({
             </div>
             <div>
               <h2 className="text-lg font-bold text-white">
-                Импорт табулатур Guitar Pro и MusicXML (.gp5, .gpx, .gp, .xml, .mxl)
+                Импорт MIDI (.mid), Guitar Pro (.gp5/.gpx) и MusicXML → Табы
               </h2>
               <p className="text-xs text-slate-300 mt-0.5 max-w-2xl">
-                Загрузите любой файл Guitar Pro — сервер разберёт дорожки, определит лады, струны, темп и подскажет пальцы. После импорта можно учить песню по частям (петля A–B + замедление)!
+                Загрузите любой MIDI или Guitar Pro файл — умный алгоритм сам подберёт удобные лады и пальцы для гитары, разберёт дорожки и создаст интерактивный урок!
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap gap-2">
+            <label className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-black text-slate-950 hover:bg-emerald-400 shadow-lg shadow-emerald-500/20 cursor-pointer">
+              <Upload className="w-4 h-4" />
+              {importingMidi ? 'Конвертирую MIDI...' : 'MIDI (.mid) → Табы'}
+              <input
+                type="file"
+                accept=".mid,.midi,audio/midi"
+                onChange={handleImportMidi}
+                disabled={importingMidi}
+                className="hidden"
+              />
+            </label>
+
             <label className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-sky-400 shadow-lg shadow-sky-500/20 cursor-pointer">
               <Upload className="w-4 h-4" />
-              {importingGp ? 'Разбираю файл...' : 'Загрузить Guitar Pro'}
+              {importingGp ? 'Разбираю файл...' : 'Guitar Pro / MusicXML'}
               <input
                 type="file"
                 accept=".gp,.gp3,.gp4,.gp5,.gpx,.xml,.mxl,.tex"
@@ -470,7 +586,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
 
             <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer">
               <Upload className="w-4 h-4 text-emerald-400" />
-              Импорт JSON
+              JSON
               <input
                 type="file"
                 accept=".json,application/json"
@@ -540,6 +656,146 @@ export const SongsView: React.FC<SongsViewProps> = ({
           {error}
         </div>
       )}
+
+      {/* Text Notes -> Guitar Tablature + MIDI Exporter */}
+      <div className="rounded-2xl border border-amber-500/30 bg-slate-900/75 p-5 space-y-3.5">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 shrink-0">
+            <Wand2 className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-lg font-bold text-white">
+              Конвертер «Ноты текстом → Табулатура и MIDI (.mid)»
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Введите любые ноты по-русски (<code>Ми4 Фа#4 Соль4 Ля4 Си4</code>) или латиницей (<code>E4 F#4 G4 A4 B4</code>) — система сама подберёт удобные лады и позволит скачать MIDI или сразу учить на грифе!
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
+          {[
+            { label: 'Пример: Ода к радости', text: 'Ми4 Ми4 Фа4 Соль4 Соль4 Фа4 Ми4 Ре4 До4 До4 Ре4 Ми4 Ми4 Ре4 Ре4' },
+            { label: 'Пример: Кузнечик', text: 'A3 E3 A3 E3 A3 G#3 G#3 G#3 E3 G#3 E3 G#3 A3 A3' },
+            { label: 'Пример: Гамма Ля минор', text: 'Ля3 Си3 До4 Ре4 Ми4 Фа4 Соль4 Ля4' },
+          ].map((ex) => (
+            <button
+              key={ex.label}
+              type="button"
+              onClick={() => {
+                setTextNotesTitle(ex.label.replace('Пример: ', ''));
+                setTextNotesInput(ex.text);
+                void handleConvertTextNotes(ex.text);
+              }}
+              className="rounded-lg border border-amber-400/25 bg-slate-950/70 px-2.5 py-1 text-amber-200 hover:border-amber-400/60 cursor-pointer"
+            >
+              + {ex.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <input
+            type="text"
+            value={textNotesTitle}
+            onChange={(e) => setTextNotesTitle(e.target.value)}
+            placeholder="Название мелодии"
+            className="sm:col-span-3 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+          />
+          <input
+            type="text"
+            value={textNotesInput}
+            onChange={(e) => setTextNotesInput(e.target.value)}
+            placeholder="Вставьте ноты через пробел: Ми4 Фа#4 Соль4 Ля4 Си4..."
+            className="sm:col-span-7 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => void handleConvertTextNotes()}
+            disabled={convertingNotes}
+            className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 py-2 text-xs font-black text-slate-950 hover:bg-amber-300 cursor-pointer disabled:opacity-60"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            В табы!
+          </button>
+        </div>
+
+        {convertedSteps.length > 0 && (
+          <div className="rounded-2xl border border-amber-400/35 bg-slate-950/85 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {convertedSteps.map((st, i) => (
+                <span
+                  key={i}
+                  className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+                >
+                  <strong>{fretToNoteName(st.string, st.fret, preset.tuningOffset)}</strong>{' '}
+                  <span className="text-amber-300 font-mono">S{st.string}•L{st.fret}</span>
+                </span>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs text-slate-300">
+                <span>Темп:</span>
+                <input
+                  type="number"
+                  min={40}
+                  max={180}
+                  value={textNotesBpm}
+                  onChange={(e) => setTextNotesBpm(Number(e.target.value))}
+                  className="w-16 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white font-bold"
+                />
+                <span>BPM</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const beatMs = Math.round((60 / Math.max(40, textNotesBpm)) * 1000);
+                    convertedSteps.slice(0, 24).forEach((st, idx) => {
+                      window.setTimeout(() => {
+                        playFretNote(
+                          st.string,
+                          st.fret,
+                          settings.referenceVolume,
+                          preset.synthTimbre,
+                          preset.tuningOffset
+                        );
+                      }, idx * beatMs);
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-sky-400" />
+                  Послушать
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleDownloadMidi(
+                      textNotesTitle.trim() || 'notes-melody',
+                      textNotesBpm,
+                      convertedSteps
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Скачать MIDI (.mid)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveConvertedSong()}
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-black text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  Сохранить и учить
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Visual Fretboard Song Builder */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-4">
@@ -675,6 +931,13 @@ export const SongsView: React.FC<SongsViewProps> = ({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => void handleDownloadMidi(song.title, song.bpm, song.steps)}
+                    className="rounded-lg border border-slate-800 p-1.5 text-slate-400 hover:text-sky-300 cursor-pointer"
+                    title="Скачать MIDI (.mid)"
+                  >
+                    <Download className="w-4 h-4" />
+                  </button>
                   <button
                     onClick={() => onPracticeLesson(song.id)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"

@@ -4,6 +4,8 @@ import {
   DEFAULT_SETTINGS,
   type AiProviderPreset,
   type CreateSessionPayload,
+  type DiaryEntry,
+  type DiaryMood,
   type Lesson,
   type NoteAttemptStat,
   type PracticeSession,
@@ -116,6 +118,17 @@ export class GuitarDb {
 
       CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires
         ON auth_sessions (expires_at);
+
+      CREATE TABLE IF NOT EXISTS diary_entries (
+        id TEXT PRIMARY KEY,
+        mood TEXT NOT NULL DEFAULT 'good',
+        text TEXT NOT NULL,
+        lesson_title TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_diary_created_at
+        ON diary_entries (created_at DESC);
     `);
   }
 
@@ -563,6 +576,59 @@ export class GuitarDb {
       )
       .run('ai_config', JSON.stringify(merged), now);
     return merged;
+  }
+
+  // ---- Guitarist Practice Diary ----
+  listDiaryEntries(limit = 60): DiaryEntry[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, mood, text, lesson_title, created_at
+         FROM diary_entries
+         ORDER BY created_at DESC
+         LIMIT ?`
+      )
+      .all(limit) as {
+      id: string;
+      mood: string;
+      text: string;
+      lesson_title: string;
+      created_at: string;
+    }[];
+
+    return rows.map((r) => ({
+      id: r.id,
+      mood: (r.mood === 'great' || r.mood === 'tired' ? r.mood : 'good') as DiaryMood,
+      text: r.text,
+      lessonTitle: r.lesson_title,
+      createdAt: r.created_at,
+    }));
+  }
+
+  createDiaryEntry(input: {
+    mood: DiaryMood;
+    text: string;
+    lessonTitle: string;
+  }): DiaryEntry {
+    const id = `diary-${crypto.randomUUID()}`;
+    const createdAt = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO diary_entries (id, mood, text, lesson_title, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(id, input.mood, input.text, input.lessonTitle, createdAt);
+    return {
+      id,
+      mood: input.mood,
+      text: input.text,
+      lessonTitle: input.lessonTitle,
+      createdAt,
+    };
+  }
+
+  deleteDiaryEntry(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM diary_entries WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
   }
 }
 

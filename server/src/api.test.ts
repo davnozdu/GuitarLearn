@@ -6,6 +6,11 @@ import { describe, it, after } from 'node:test';
 import { buildAppServer } from './index.js';
 import { GuitarDb } from './db.js';
 import { parseGuitarProBytes } from './gpImporter.js';
+import {
+  exportStepsToMidiBuffer,
+  parseMidiBytes,
+  parseTextNotesToTab,
+} from './midiConverter.js';
 import type { AppConfig } from './config.js';
 
 function extractCookieHeader(setCookie: string | string[] | undefined): string {
@@ -285,5 +290,35 @@ describe('GuitarLearn API & Auth', () => {
         [1, 0],
       ]
     );
+  });
+
+  it('converts Russian/Latin text notes to guitar tab and round-trips MIDI (.mid)', () => {
+    const conv = parseTextNotesToTab('Ми4 Фа#4 Соль4 Ля4 Си4');
+    assert.equal(conv.steps.length, 5);
+    assert.ok(conv.steps.every((s) => s.string >= 1 && s.string <= 6 && s.fret >= 0));
+
+    const midiBuf = exportStepsToMidiBuffer(conv.steps, {
+      title: 'Test Melody',
+      bpm: 100,
+    });
+    assert.equal(midiBuf.subarray(0, 4).toString('ascii'), 'MThd');
+
+    const parsed = parseMidiBytes(new Uint8Array(midiBuf), 'test.mid');
+    assert.equal(parsed.bpm, 100);
+    assert.equal(parsed.tracks.length, 1);
+    assert.equal(parsed.tracks[0].steps.length, 5);
+  });
+
+  it('stores and lists guitarist diary entries in SQLite', () => {
+    const created = db.createDiaryEntry({
+      mood: 'great',
+      text: 'Сегодня Em -> Am впервые получился чисто!',
+      lessonTitle: 'Битва аккордов',
+    });
+    assert.ok(created.id.startsWith('diary-'));
+    const list = db.listDiaryEntries();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].mood, 'great');
+    assert.equal(db.deleteDiaryEntry(created.id), true);
   });
 });

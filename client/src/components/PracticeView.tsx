@@ -25,6 +25,9 @@ import {
   ChevronDown,
   ChevronUp,
   Music2,
+  Flame,
+  Star,
+  Radio,
 } from 'lucide-react';
 import type {
   AiAnalysisResponse,
@@ -63,6 +66,10 @@ import {
   GrooveBackingPlayer,
   type DrumPatternId,
 } from '../audio/drumGrooves';
+import {
+  detectBackingProgressionForLesson,
+  triggerBackingBandBeat,
+} from '../audio/backingTrack';
 import { Fretboard } from './Fretboard';
 import { TabHighway } from './TabHighway';
 import { StaffHighway } from './StaffNotation';
@@ -196,6 +203,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [showTabHighway, setShowTabHighway] = useState(true);
   const [zenMode, setZenMode] = useState(false);
   const [groovePattern, setGroovePattern] = useState<DrumPatternId>('click');
+  const [backingBandEnabled, setBackingBandEnabled] = useState(false);
+  const [comboCount, setComboCount] = useState(0);
+  const [bestComboInTake, setBestComboInTake] = useState(0);
   /** 0 = off, 1 = 100% visible (pass 1), 2 = ghost 30% (pass 2), 3 = blind until pause >3s or wrong note */
   const [memoryStage, setMemoryStage] = useState<0 | 1 | 2 | 3>(0);
   const [memoryRescue, setMemoryRescue] = useState(false);
@@ -204,6 +214,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [sessionAiError, setSessionAiError] = useState<string | null>(null);
 
   const groovePlayerRef = useRef<GrooveBackingPlayer | null>(null);
+  const backingBarRef = useRef<number>(0);
+  const backingEnabledRef = useRef<boolean>(false);
+  const backingVolumeRef = useRef<number>(settings.metronomeVolume);
 
   const holdStartRef = useRef<number | null>(null);
   const cooldownUntilRef = useRef<number>(0);
@@ -277,6 +290,15 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   refVolRef.current = settings.referenceVolume;
   timbreRef.current = preset.synthTimbre;
   offsetRef.current = preset.tuningOffset;
+  backingEnabledRef.current = backingBandEnabled;
+  backingVolumeRef.current = settings.metronomeVolume;
+
+  const backingProgression = useMemo(
+    () => detectBackingProgressionForLesson(lesson?.steps ?? [], preset.tuningOffset),
+    [lesson?.steps, preset.tuningOffset]
+  );
+  const backingProgressionRef = useRef(backingProgression);
+  backingProgressionRef.current = backingProgression;
   const currentStep = lesson?.steps[stepIndex] ?? null;
   const upcomingSteps = useMemo(() => {
     if (!lesson) return [];
@@ -495,11 +517,23 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       return;
     }
     if (!groovePlayerRef.current) {
+      backingBarRef.current = 0;
       groovePlayerRef.current = new GrooveBackingPlayer({
         bpm: effectiveBpmRef.current,
         pattern: groovePattern,
         volume: settings.metronomeVolume,
-        onBeat: (b) => setMetronomeBeat(b),
+        onBeat: (b) => {
+          setMetronomeBeat(b);
+          if (b === 1) backingBarRef.current += 1;
+          if (backingEnabledRef.current) {
+            triggerBackingBandBeat(
+              b,
+              Math.max(0, backingBarRef.current - 1),
+              backingProgressionRef.current,
+              backingVolumeRef.current
+            );
+          }
+        },
       });
     } else {
       groovePlayerRef.current.updateConfig({
@@ -568,6 +602,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       if (heldMs >= settings.holdDurationMs) {
         metric.hits += 1;
         cleanHitsRef.current += 1;
+        setComboCount((c) => {
+          const next = c + 1;
+          setBestComboInTake((b) => Math.max(b, next));
+          return next;
+        });
         holdStartRef.current = null;
         setHoldProgress(0);
         setHitFlashKey((k) => k + 1);
@@ -608,6 +647,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       ) {
         lastWrongMarkRef.current = now;
         wrongSamplesRef.current += 1;
+        setComboCount(0);
         if (memoryStage === 3) {
           setMemoryRescue(true);
         }
@@ -651,6 +691,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     sessionStartRef.current = performance.now();
     setStepIndex(loopEnabled ? loopStart : 0);
     setHoldProgress(0);
+    setComboCount(0);
+    setBestComboInTake(0);
     setFinishedSummary(null);
     setSessionAiReport(null);
     setSessionAiError(null);
@@ -1163,23 +1205,38 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Drum Groove selector when Metronome mode is active */}
+                  {/* Drum Groove + Live Backing Band when Metronome mode is active */}
                   {mode === 'metronome' && (
-                    <div className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5">
-                      <Drum className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                      <select
-                        value={groovePattern}
-                        onChange={(e) => setGroovePattern(e.target.value as DrumPatternId)}
-                        className="bg-transparent text-xs font-semibold text-sky-200 focus:outline-none cursor-pointer"
-                        title="Барабанный ритм-аккомпанемент вместо простого клика"
+                    <>
+                      <div className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5">
+                        <Drum className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                        <select
+                          value={groovePattern}
+                          onChange={(e) => setGroovePattern(e.target.value as DrumPatternId)}
+                          className="bg-transparent text-xs font-semibold text-sky-200 focus:outline-none cursor-pointer"
+                          title="Барабанный ритм-аккомпанемент вместо простого клика"
+                        >
+                          {DRUM_PATTERNS.map((p) => (
+                            <option key={p.id} value={p.id} className="bg-slate-900 text-slate-100">
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <button
+                        onClick={() => setBackingBandEnabled((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-semibold cursor-pointer transition ${
+                          backingBandEnabled
+                            ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-200'
+                            : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                        }`}
+                        title={`Фоновый аккомпанемент бас + клавиши (${backingProgression.name}) — ощущение игры в группе!`}
                       >
-                        {DRUM_PATTERNS.map((p) => (
-                          <option key={p.id} value={p.id} className="bg-slate-900 text-slate-100">
-                            {p.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                        <Radio className="w-3.5 h-3.5" />
+                        Минусовка {backingBandEnabled ? 'ВКЛ' : ''}
+                      </button>
+                    </>
                   )}
 
                   {/* Speed slowdown pills (50% / 75% / 100% / 115%) */}
@@ -1429,16 +1486,24 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 </div>
 
                 {!effectiveHideGuide && (
-                  <div className="text-xs text-right text-slate-400">
-                    <div>
-                      Струна <strong className="text-white">{currentStep.string}</strong> •{' '}
-                      {currentStep.fret === 0 ? 'открытая' : `${currentStep.fret}-й лад`}
-                    </div>
-                    {rightHandHint && (
-                      <div className="text-sky-300 font-semibold">
-                        Правая: {rightHandHint.badge}
+                  <div className="flex items-center gap-3">
+                    {active && comboCount >= 3 && (
+                      <div className="inline-flex items-center gap-1 rounded-xl border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-sm font-black text-amber-300 animate-pulse">
+                        <Flame className="w-4 h-4" />
+                        x{comboCount}
                       </div>
                     )}
+                    <div className="text-xs text-right text-slate-400">
+                      <div>
+                        Струна <strong className="text-white">{currentStep.string}</strong> •{' '}
+                        {currentStep.fret === 0 ? 'открытая' : `${currentStep.fret}-й лад`}
+                      </div>
+                      {rightHandHint && (
+                        <div className="text-sky-300 font-semibold">
+                          Правая: {rightHandHint.badge}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1642,6 +1707,32 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             <div className="rounded-3xl border border-emerald-500/40 bg-emerald-950/30 p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    {[1, 2, 3].map((st) => {
+                      const earned =
+                        finishedSummary.accuracy >= 90
+                          ? 3
+                          : finishedSummary.accuracy >= 75
+                            ? 2
+                            : 1;
+                      return (
+                        <Star
+                          key={st}
+                          className={`w-6 h-6 ${
+                            st <= earned
+                              ? 'fill-amber-400 text-amber-400 drop-shadow'
+                              : 'text-slate-700'
+                          }`}
+                        />
+                      );
+                    })}
+                    {bestComboInTake >= 3 && (
+                      <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-black text-amber-300">
+                        <Flame className="w-3.5 h-3.5" />
+                        Лучшее комбо: x{bestComboInTake}
+                      </span>
+                    )}
+                  </div>
                   <h3 className="text-xl font-bold text-emerald-300">
                     🎉 Урок пройден! Результат сохранён
                   </h3>

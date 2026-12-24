@@ -21,6 +21,7 @@ import { registerRecordingRoutes } from './routes/recordings.js';
 import { registerSongRoutes } from './routes/songs.js';
 import { registerAuthRoutesAndGuard } from './routes/auth.js';
 import { registerAiRoutes } from './routes/ai.js';
+import { registerDiaryRoutes } from './routes/diary.js';
 
 export async function buildAppServer(
   config: AppConfig,
@@ -96,6 +97,7 @@ export async function buildAppServer(
   await registerRecordingRoutes(app, db, config);
   await registerSongRoutes(app, db);
   await registerAiRoutes(app, db);
+  await registerDiaryRoutes(app, db);
 
   // Serve built React frontend if available
   const hasFrontend = fs.existsSync(path.join(config.clientDistDir, 'index.html'));

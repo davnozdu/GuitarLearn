@@ -4,10 +4,13 @@ import type {
   AiConfigUpdatePayload,
   AuthStatus,
   CreateSessionPayload,
+  DiaryEntry,
+  DiaryMood,
   DifficultyLevel,
   GuitarProParseResult,
   Lesson,
   NoteAttemptStat,
+  NoteStep,
   PracticeSession,
   ProgressStats,
   RecordingItem,
@@ -125,8 +128,54 @@ export const api = {
       body: form,
     });
   },
+  importMidi: async (file: File): Promise<GuitarProParseResult> => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return requestJson<GuitarProParseResult>('/api/songs/import-midi', {
+      method: 'POST',
+      body: form,
+    });
+  },
+  convertTextNotes: (text: string) =>
+    requestJson<{ steps: NoteStep[]; parsedNotes: string[] }>(
+      '/api/songs/convert-notes',
+      {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      }
+    ),
+  exportMidiBlob: async (payload: {
+    title: string;
+    bpm: number;
+    steps: NoteStep[];
+  }): Promise<Blob> => {
+    const res = await fetch('/api/songs/export-midi', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error('Не удалось экспортировать MIDI');
+    }
+    return res.blob();
+  },
   deleteCustomSong: (id: string) =>
     requestJson<{ ok: boolean }>(`/api/songs/${id}`, { method: 'DELETE' }),
+
+  // Guitarist Practice Diary
+  listDiary: () => requestJson<DiaryEntry[]>('/api/diary'),
+  createDiaryEntry: (payload: {
+    mood: DiaryMood;
+    text: string;
+    lessonTitle?: string;
+  }) =>
+    requestJson<DiaryEntry>('/api/diary', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteDiaryEntry: (id: string) =>
+    requestJson<{ ok: boolean }>(`/api/diary/${id}`, { method: 'DELETE' }),
 
   // AI Coach & Song Generator (OpenAI-compatible / Ollama / DeepSeek)
   getAiConfig: () => requestJson<AiConfigPublic>('/api/ai/config'),

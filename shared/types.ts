@@ -25,6 +25,10 @@ export interface UserSettings {
   showFretboardNotes: boolean;
   /** Show classical treble-clef staff notation above tablature */
   showStaffNotation: boolean;
+  /** Daily practice goal in minutes (e.g. 10, 15, 20, 30) */
+  dailyGoalMinutes: number;
+  /** Daily reminder time in HH:MM format (empty = off) */
+  reminderTime: string;
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -45,6 +49,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   showNoteNames: true,
   showFretboardNotes: false,
   showStaffNotation: true,
+  dailyGoalMinutes: 15,
+  reminderTime: '20:00',
 };
 
 export interface NoteStep {
@@ -212,4 +218,14 @@ export interface GuitarProParseResult {
   artist: string;
   bpm: number;
   tracks: GuitarProTrackSummary[];
+}
+
+export type DiaryMood = 'great' | 'good' | 'tired';
+
+export interface DiaryEntry {
+  id: string;
+  mood: DiaryMood;
+  text: string;
+  lessonTitle: string;
+  createdAt: string;
 }

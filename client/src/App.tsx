@@ -15,10 +15,13 @@ import {
   GraduationCap,
   Wrench,
   Music2,
+  Map as MapIcon,
+  Gamepad2,
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
   type AuthStatus,
+  type DiaryEntry,
   type GuitarType,
   type Lesson,
   type ProgressStats,
@@ -40,6 +43,9 @@ import { ChordTrainerView } from './components/ChordTrainerView';
 import { FreePlayView } from './components/FreePlayView';
 import { EarTrainingView } from './components/EarTrainingView';
 import { NoteTrainerView } from './components/NoteTrainerView';
+import { JourneyView } from './components/JourneyView';
+import { ArcadeGamesView } from './components/ArcadeGamesView';
+import { AnimatedCoach } from './components/AnimatedCoach';
 import { ProgressView } from './components/ProgressView';
 import { SongsView } from './components/SongsView';
 import { SettingsView } from './components/SettingsView';
@@ -47,11 +53,13 @@ import { PrePracticeTunerModal } from './components/PrePracticeTunerModal';
 import { AuthGate } from './components/AuthGate';
 
 type TabId =
+  | 'journey'
   | 'lessons'
   | 'notes'
   | 'speed'
   | 'chords'
   | 'ear'
+  | 'arcade'
   | 'songs'
   | 'tuner'
   | 'metronome'
@@ -79,11 +87,13 @@ const LEARN_SUBTABS: {
   hint: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
+  { id: 'journey', label: 'Путь с нуля', hint: '14 шагов, 10-минутка и гид новичка', icon: MapIcon },
   { id: 'lessons', label: 'Уроки', hint: 'Пошаговый разбор и песни', icon: BookOpen },
-  { id: 'notes', label: 'Тренажёр нот', hint: 'Изучение нот на грифе и нотном стане', icon: Music2 },
+  { id: 'notes', label: 'Ноты', hint: 'Тренажёр нот на грифе и нотном стане', icon: Music2 },
   { id: 'speed', label: 'Скорость', hint: 'Паук и авторазгон BPM', icon: Zap },
   { id: 'chords', label: 'Аккорды', hint: 'Бой, перебор и связки', icon: Layers },
   { id: 'ear', label: 'Слух', hint: 'Угадай ноту на грифе', icon: Ear },
+  { id: 'arcade', label: 'Игры 60с', hint: 'Битва аккордов и спринт нот', icon: Gamepad2 },
 ];
 
 const TOOLS_SUBTABS: {
@@ -99,11 +109,13 @@ const TOOLS_SUBTABS: {
 
 function getSectionForTab(tab: TabId): SectionId {
   if (
+    tab === 'journey' ||
     tab === 'lessons' ||
     tab === 'notes' ||
     tab === 'speed' ||
     tab === 'chords' ||
-    tab === 'ear'
+    tab === 'ear' ||
+    tab === 'arcade'
   ) {
     return 'learn';
   }
@@ -115,13 +127,15 @@ function getSectionForTab(tab: TabId): SectionId {
 
 export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
-  const [activeTab, setActiveTab] = useState<TabId>('lessons');
+  const [activeTab, setActiveTab] = useState<TabId>('journey');
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [stats, setStats] = useState<ProgressStats | null>(null);
   const [recordings, setRecordings] = useState<RecordingItem[]>([]);
+  const [diaryEntries, setDiaryEntries] = useState<DiaryEntry[]>([]);
   const [customSongs, setCustomSongs] = useState<Lesson[]>([]);
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [targetLessonId, setTargetLessonId] = useState<string | null>(null);
+  const [quick10Trigger, setQuick10Trigger] = useState(0);
   const [tunerModalOpen, setTunerModalOpen] = useState(false);
   const [isGuitarTuned, setIsGuitarTuned] = useState<boolean>(() => {
     try {
@@ -131,7 +145,7 @@ export function App() {
     }
   });
   const pendingStartActionRef = useRef<(() => void) | null>(null);
-  const lastLearnTabRef = useRef<TabId>('lessons');
+  const lastLearnTabRef = useRef<TabId>('journey');
   const lastToolsTabRef = useRef<TabId>('tuner');
 
   const audio = useAudioEngine(settings);
@@ -157,18 +171,20 @@ export function App() {
 
   const refreshData = useCallback(async () => {
     try {
-      const [s, st, recs, songs, info] = await Promise.all([
+      const [s, st, recs, songs, info, diary] = await Promise.all([
         api.getSettings(),
         api.getStats(),
         api.listRecordings(),
         api.listCustomSongs(),
         api.getServerInfo(),
+        api.listDiary().catch(() => [] as DiaryEntry[]),
       ]);
       setSettings(s);
       setStats(st);
       setRecordings(recs);
       setCustomSongs(songs);
       setServerInfo(info);
+      setDiaryEntries(diary);
     } catch (err) {
       console.error('Failed to load initial data from server:', err);
     }
@@ -431,6 +447,17 @@ export function App() {
           compact={!isPlayingScreen}
         />
 
+        {activeTab === 'journey' && (
+          <JourneyView
+            stats={stats}
+            settings={settings}
+            quick10Trigger={quick10Trigger}
+            onOpenLesson={handleOpenCustomLesson}
+            onNavigateTab={(t) => navigateToTab(t)}
+            onOpenTuneWizard={handleOpenTuneWizard}
+          />
+        )}
+
         {activeTab === 'lessons' && (
           <PracticeView
             lessons={allLessons}
@@ -493,6 +520,16 @@ export function App() {
           />
         )}
 
+        {activeTab === 'arcade' && (
+          <ArcadeGamesView
+            frame={audio.frame}
+            connected={audio.connected}
+            settings={settings}
+            onConnect={() => void audio.start()}
+            onSessionSaved={() => void refreshData()}
+          />
+        )}
+
         {activeTab === 'metronome' && (
           <MetronomeView
             frame={audio.frame}
@@ -544,6 +581,9 @@ export function App() {
           <ProgressView
             stats={stats}
             recordings={recordings}
+            diaryEntries={diaryEntries}
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
             onRefresh={() => void refreshData()}
           />
         )}
@@ -583,6 +623,19 @@ export function App() {
           })}
         </div>
       </nav>
+
+      {/* Animated Interactive Mentor Mascot («Маэстро Струна») */}
+      <AnimatedCoach
+        stats={stats}
+        settings={settings}
+        onStartQuick10Min={() => {
+          navigateToTab('journey');
+          setQuick10Trigger((n) => n + 1);
+        }}
+        onOpenJourney={() => navigateToTab('journey')}
+        onOpenArcade={() => navigateToTab('arcade')}
+        onOpenDiary={() => navigateToTab('progress')}
+      />
 
       <PrePracticeTunerModal
         open={tunerModalOpen}
