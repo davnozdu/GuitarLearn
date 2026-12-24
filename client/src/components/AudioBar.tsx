@@ -56,6 +56,20 @@ export const AudioBar: React.FC<AudioBarProps> = ({
   const levelPct = Math.min(100, Math.round(frame.rms * 450));
   const gatePct = Math.min(100, Math.round(settings.noiseGate * 450));
 
+  const wavePoints = React.useMemo(() => {
+    const samples = frame.waveform;
+    if (!samples || samples.length === 0) return '0,12 96,12';
+    const w = 96;
+    const mid = 12;
+    return samples
+      .map((v, i) => {
+        const x = ((i / Math.max(1, samples.length - 1)) * w).toFixed(1);
+        const y = (mid - v * 10).toFixed(1);
+        return `${x},${y}`;
+      })
+      .join(' ');
+  }, [frame.waveform]);
+
   return (
     <div className="rounded-2xl border border-slate-800/90 bg-slate-900/80 p-3 backdrop-blur-md space-y-2.5">
       <div className="flex flex-wrap items-center gap-3 justify-between">
@@ -193,7 +207,39 @@ export const AudioBar: React.FC<AudioBarProps> = ({
               </span>
             )}
             <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <div className="relative h-2.5 w-24 sm:w-32 overflow-hidden rounded-full bg-slate-800">
+            {/* Live mini oscilloscope waveform */}
+            <div
+              className="hidden sm:flex items-center rounded-lg border border-slate-800 bg-slate-950/90 px-1.5 py-0.5"
+              title="Живая звуковая волна гитары (осциллограф)"
+            >
+              <svg viewBox="0 0 96 24" className="w-20 h-5 overflow-visible">
+                <line
+                  x1={0}
+                  y1={12}
+                  x2={96}
+                  y2={12}
+                  stroke="rgba(100,116,139,0.25)"
+                  strokeWidth={0.8}
+                />
+                <polyline
+                  fill="none"
+                  stroke={
+                    !connected
+                      ? '#475569'
+                      : frame.buzzing
+                        ? '#fbbf24'
+                        : frame.active
+                          ? '#34d399'
+                          : '#38bdf8'
+                  }
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={wavePoints}
+                />
+              </svg>
+            </div>
+            <div className="relative h-2.5 w-20 sm:w-28 overflow-hidden rounded-full bg-slate-800">
               <div
                 className={`h-full transition-all duration-75 ${
                   frame.rms >= settings.noiseGate ? 'bg-emerald-400' : 'bg-slate-500'

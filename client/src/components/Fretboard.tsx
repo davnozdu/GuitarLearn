@@ -53,6 +53,10 @@ export interface FretboardProps {
   synthTimbre?: SynthTimbre;
   /** Semitone shift from standard E2–E4 tuning (+5 for Guitalele A2–A4) */
   semitoneOffset?: number;
+  /** Opacity (0..1) of target & upcoming guide markers for Memory Mode */
+  hintOpacity?: number;
+  /** Hide target & upcoming guide markers completely (Memory Mode stage 3) */
+  hideGuide?: boolean;
 }
 
 const INLAY_FRETS = [3, 5, 7, 9, 12, 15];
@@ -79,6 +83,8 @@ export const Fretboard: React.FC<FretboardProps> = ({
   previewVolume = 0.55,
   synthTimbre = 'steel',
   semitoneOffset = 0,
+  hintOpacity = 1,
+  hideGuide = false,
 }) => {
   const [vibPhase, setVibPhase] = useState(0);
   const [clickedFlash, setClickedFlash] = useState<{
@@ -543,7 +549,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
         })}
 
         {/* Animated trajectory arrows from Current Target -> Next (+1) -> Next (+2) */}
-        {targetStep && lookaheadList.length > 0 && (() => {
+        {!hideGuide && targetStep && lookaheadList.length > 0 && (() => {
           const x0 = fretCenterX(targetStep.fret);
           const y0 = stringY(targetStep.string);
           const step1 = lookaheadList[0];
@@ -557,7 +563,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
           const same2As1 = step2 && step2.string === step1.string && step2.fret === step1.fret;
 
           return (
-            <g className="pointer-events-none">
+            <g className="pointer-events-none" opacity={hintOpacity}>
               {!sameAsTarget && (
                 <path
                   d={buildArcPath(x0, y0, x1, y1, y1 >= y0 ? -24 : 24)}
@@ -585,7 +591,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
         })()}
 
         {/* Lookahead upcoming notes (+1 "Далее" and +2 "Потом") */}
-        {lookaheadList.map((upStep, idx) => {
+        {!hideGuide && lookaheadList.map((upStep, idx) => {
           if (
             targetStep &&
             upStep.string === targetStep.string &&
@@ -611,7 +617,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
             <g
               key={`upcoming-${idx}`}
               className="pointer-events-none"
-              opacity={isImmediateNext ? 0.85 : 0.48}
+              opacity={(isImmediateNext ? 0.85 : 0.48) * hintOpacity}
             >
               <circle
                 cx={cx}
@@ -691,7 +697,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
         )}
 
         {/* Smoothly gliding + bouncing Target Guide */}
-        {targetStep && (() => {
+        {!hideGuide && targetStep && (() => {
           const cx = fretCenterX(targetStep.fret);
           const cy = stringY(targetStep.string);
           const fInfo = FINGER_INFO[targetStep.finger];
@@ -720,6 +726,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
             <g
               className="pointer-events-none fret-smooth-move"
               style={{ transform: `translate(${cx}px, ${cy}px)` }}
+              opacity={isMatched ? 1 : hintOpacity}
             >
               {/* Bouncing pointer arrow hovering above the target fret */}
               <g className="fret-bounce-pointer" transform="translate(0, -34)">

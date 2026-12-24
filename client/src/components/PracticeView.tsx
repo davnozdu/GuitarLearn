@@ -16,6 +16,11 @@ import {
   ArrowRight,
   Sparkles,
   Loader2,
+  Brain,
+  Maximize2,
+  Minimize2,
+  Drum,
+  ListMusic,
 } from 'lucide-react';
 import type {
   AiAnalysisResponse,
@@ -48,8 +53,15 @@ import {
   speakStepInstruction,
   stopVoiceCoach,
 } from '../audio/voiceCoach';
-import { playFretNote, playMetronomeClick, playSuccessPing } from '../audio/synth';
+import { playFretNote, playSuccessPing } from '../audio/synth';
+import {
+  DRUM_PATTERNS,
+  GrooveBackingPlayer,
+  type DrumPatternId,
+} from '../audio/drumGrooves';
 import { Fretboard } from './Fretboard';
+import { TabHighway } from './TabHighway';
+import { LeftHandGuide } from './LeftHandGuide';
 import { api } from '../api/client';
 
 interface PracticeViewProps {
@@ -167,9 +179,17 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [metronomeBeat, setMetronomeBeat] = useState(0);
   const [showMentorPlan, setShowMentorPlan] = useState(true);
   const [voiceGuideEnabled, setVoiceGuideEnabled] = useState(false);
+  const [showTabHighway, setShowTabHighway] = useState(true);
+  const [zenMode, setZenMode] = useState(false);
+  const [groovePattern, setGroovePattern] = useState<DrumPatternId>('click');
+  /** 0 = off, 1 = 100% visible (pass 1), 2 = ghost 30% (pass 2), 3 = blind until pause >3s or wrong note */
+  const [memoryStage, setMemoryStage] = useState<0 | 1 | 2 | 3>(0);
+  const [memoryRescue, setMemoryRescue] = useState(false);
   const [sessionAiReport, setSessionAiReport] = useState<AiAnalysisResponse | null>(null);
   const [sessionAiLoading, setSessionAiLoading] = useState(false);
   const [sessionAiError, setSessionAiError] = useState<string | null>(null);
+
+  const groovePlayerRef = useRef<GrooveBackingPlayer | null>(null);
 
   const holdStartRef = useRef<number | null>(null);
   const cooldownUntilRef = useRef<number>(0);
@@ -199,8 +219,30 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   useEffect(() => {
     return () => {
       previewTimersRef.current.forEach((t) => window.clearTimeout(t));
+      groovePlayerRef.current?.dispose();
+      groovePlayerRef.current = null;
     };
   }, []);
+
+  // Close Zen fullscreen mode on Escape
+  useEffect(() => {
+    if (!zenMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZenMode(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zenMode]);
+
+  // Memory Mode Stage 3: if user hesitates > 3 seconds on the same note, fade in rescue hint
+  useEffect(() => {
+    setMemoryRescue(false);
+    if (!active || memoryStage !== 3 || finishedSummary) return;
+    const timer = window.setTimeout(() => {
+      setMemoryRescue(true);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [active, memoryStage, stepIndex, finishedSummary]);
 
   const effectiveBpm = Math.max(30, Math.round(bpm * speedScale));
   const currentStep = lesson?.steps[stepIndex] ?? null;
@@ -387,6 +429,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       recordingSaved,
     });
 
+    // Auto-advance Memory Mode stage (1 -> 2 -> 3) when the pass was clean (>=80%)
+    if (memoryStage > 0 && memoryStage < 3 && accuracy >= 80) {
+      setMemoryStage((prev) => (prev === 1 ? 2 : prev === 2 ? 3 : prev));
+    }
+
     try {
       await api.createSession({
         lessonId: lesson.id,
@@ -408,25 +455,32 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     }
   }, [lesson, effectiveBpm, mode, isRecording, onStopRecording, onSessionSaved]);
 
-  // Metronome loop when active in metronome mode
+  // High-precision Web Audio metronome / drum groove backing loop
   useEffect(() => {
     if (!active || mode !== 'metronome') {
+      groovePlayerRef.current?.stop();
       setMetronomeBeat(0);
       return;
     }
-    const intervalMs = Math.round((60 / Math.max(30, effectiveBpm)) * 1000);
-    let beatCount = 0;
-    playMetronomeClick(true, settings.metronomeVolume);
-    setMetronomeBeat(1);
-
-    const id = window.setInterval(() => {
-      beatCount = (beatCount + 1) % 4;
-      playMetronomeClick(beatCount === 0, settings.metronomeVolume);
-      setMetronomeBeat(beatCount + 1);
-    }, intervalMs);
-
-    return () => window.clearInterval(id);
-  }, [active, mode, effectiveBpm, settings.metronomeVolume]);
+    if (!groovePlayerRef.current) {
+      groovePlayerRef.current = new GrooveBackingPlayer({
+        bpm: effectiveBpm,
+        pattern: groovePattern,
+        volume: settings.metronomeVolume,
+        onBeat: (b) => setMetronomeBeat(b),
+      });
+    } else {
+      groovePlayerRef.current.updateConfig({
+        bpm: effectiveBpm,
+        pattern: groovePattern,
+        volume: settings.metronomeVolume,
+      });
+    }
+    groovePlayerRef.current.start();
+    return () => {
+      groovePlayerRef.current?.stop();
+    };
+  }, [active, mode, effectiveBpm, groovePattern, settings.metronomeVolume]);
 
   // Real-time pitch evaluation loop
   useEffect(() => {
@@ -513,6 +567,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       ) {
         lastWrongMarkRef.current = now;
         wrongSamplesRef.current += 1;
+        if (memoryStage === 3) {
+          setMemoryRescue(true);
+        }
         const metric = getOrCreateMetric();
         metric.misses += 1;
       }
@@ -531,6 +588,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     loopEnabled,
     loopStart,
     loopEnd,
+    memoryStage,
     finishLesson,
   ]);
 
@@ -619,8 +677,194 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   if (!lesson) return null;
 
+  const effectiveHintOpacity =
+    memoryStage === 2 ? 0.32 : memoryStage === 3 && memoryRescue ? 0.72 : 1;
+  const effectiveHideGuide = memoryStage === 3 && !memoryRescue && active;
+
+  const cycleMemoryStage = () => {
+    setMemoryStage((prev) => ((prev + 1) % 4) as 0 | 1 | 2 | 3);
+  };
+
+  const memoryLabel =
+    memoryStage === 0
+      ? 'Память: ВЫКЛ'
+      : memoryStage === 1
+        ? 'Память 1/3 (100%)'
+        : memoryStage === 2
+          ? 'Память 2/3 (призрак)'
+          : 'Память 3/3 (слепой)';
+
+  const handleSelectTabStep = (idx: number) => {
+    const st = lesson.steps[idx];
+    if (!st) return;
+    playFretNote(
+      st.string,
+      st.fret,
+      settings.referenceVolume,
+      preset.synthTimbre,
+      preset.tuningOffset
+    );
+    if (!active) setStepIndex(idx);
+  };
+
   return (
     <div className="space-y-4">
+      {/* Fullscreen Zen / Music Stand Overlay («Режим пюпитра») */}
+      {zenMode && (
+        <div className="fixed inset-0 z-50 bg-slate-950/98 backdrop-blur-xl flex flex-col justify-between p-4 sm:p-6 overflow-y-auto">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <h2 className="text-lg sm:text-xl font-black text-white truncate">
+                {lesson.title}
+              </h2>
+              <span className="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1 text-xs font-mono text-emerald-300 shrink-0">
+                {stepIndex + 1} / {lesson.steps.length}
+              </span>
+              <span className="hidden sm:inline rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1 text-xs font-mono text-amber-300 shrink-0">
+                {effectiveBpm} BPM
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!active ? (
+                <button
+                  onClick={startPractice}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-black text-slate-950 hover:bg-emerald-400 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  Старт
+                </button>
+              ) : (
+                <button
+                  onClick={stopPractice}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/20 border border-rose-500/40 px-4 py-2 text-xs font-bold text-rose-200 hover:bg-rose-500/30 cursor-pointer"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  Стоп
+                </button>
+              )}
+
+              <button
+                onClick={cycleMemoryStage}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer ${
+                  memoryStage > 0
+                    ? 'border-purple-400/50 bg-purple-500/20 text-purple-200'
+                    : 'border-slate-800 bg-slate-900 text-slate-300'
+                }`}
+              >
+                <Brain className="w-3.5 h-3.5" />
+                {memoryLabel}
+              </button>
+
+              {mode === 'metronome' && (
+                <select
+                  value={groovePattern}
+                  onChange={(e) => setGroovePattern(e.target.value as DrumPatternId)}
+                  className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-200"
+                >
+                  {DRUM_PATTERNS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      🥁 {p.shortLabel}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                onClick={() => setZenMode(false)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-700 cursor-pointer"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                Выйти (Esc)
+              </button>
+            </div>
+          </div>
+
+          <div className="my-auto py-4 space-y-4 max-w-6xl w-full mx-auto">
+            {currentStep && !finishedSummary && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div
+                  className={`flex-1 min-w-[260px] flex items-center gap-3 rounded-2xl border px-4 py-3 ${
+                    liveMentor.tone === 'good'
+                      ? 'border-emerald-500/40 bg-emerald-500/10'
+                      : liveMentor.tone === 'warn'
+                        ? 'border-amber-500/40 bg-amber-500/10'
+                        : liveMentor.tone === 'error'
+                          ? 'border-rose-500/40 bg-rose-500/10'
+                          : 'border-slate-800 bg-slate-900/75'
+                  }`}
+                >
+                  <div
+                    className="flex h-11 w-11 items-center justify-center rounded-xl text-lg font-black text-slate-950 shrink-0"
+                    style={{ backgroundColor: FINGER_INFO[currentStep.finger].color }}
+                  >
+                    {FINGER_INFO[currentStep.finger].short}
+                  </div>
+                  <div>
+                    <div className="text-base font-bold text-white">{liveMentor.headline}</div>
+                    <div className="text-xs text-slate-300">
+                      {liveMentor.detail}
+                      {rightHandHint && (
+                        <span className="ml-2 text-sky-300 font-semibold">
+                          • Правая: {rightHandHint.badge}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {!effectiveHideGuide && (
+                  <LeftHandGuide
+                    activeFinger={currentStep.finger}
+                    nextFinger={upcomingSteps[0]?.finger ?? null}
+                    leftHanded={settings.leftHanded}
+                    compact
+                  />
+                )}
+              </div>
+            )}
+
+            <TabHighway
+              steps={lesson.steps}
+              stepIndex={stepIndex}
+              active={active}
+              isMatched={isTargetMatchedNow}
+              holdProgress={holdProgress}
+              semitoneOffset={preset.tuningOffset}
+              loopRange={loopEnabled ? [loopStart, loopEnd] : null}
+              hintOpacity={effectiveHintOpacity}
+              hideHints={effectiveHideGuide}
+              onSelectStep={handleSelectTabStep}
+            />
+
+            <Fretboard
+              fretCount={visibleFretCount}
+              targetStep={!finishedSummary ? currentStep : null}
+              upcomingSteps={!finishedSummary ? upcomingSteps : []}
+              detectedPosition={detectedPosition}
+              detectedNoteName={frame.noteName}
+              centsToTarget={centsToTarget}
+              isMatched={isTargetMatchedNow}
+              isBuzzing={frame.buzzing}
+              holdProgress={holdProgress}
+              signalRms={frame.rms}
+              hitFlashKey={hitFlashKey}
+              leftHanded={settings.leftHanded}
+              showNoteNames={settings.showNoteNames}
+              previewVolume={settings.referenceVolume}
+              synthTimbre={preset.synthTimbre}
+              semitoneOffset={preset.tuningOffset}
+              hintOpacity={effectiveHintOpacity}
+              hideGuide={effectiveHideGuide}
+            />
+          </div>
+
+          <div className="text-center text-xs text-slate-500">
+            Режим пюпитра • Сыграно нот: {stepIndex} из {lesson.steps.length} • Нажмите Esc для выхода
+          </div>
+        </div>
+      )}
+
       {/* Personal Daily Mentor Plan Banner */}
       {showMentorPlan && !active && (
         <div className="rounded-2xl border border-emerald-500/25 bg-gradient-to-r from-emerald-950/50 via-slate-900/80 to-sky-950/40 p-4">
@@ -767,6 +1011,15 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   <Volume2 className="w-4 h-4 text-sky-400" />
                   {isPreviewPlaying ? 'Стоп' : 'Послушать'}
                 </button>
+
+                <button
+                  onClick={() => setZenMode(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-sm font-medium text-emerald-300 hover:bg-slate-700 cursor-pointer"
+                  title="Развернуть только табулатуру и гриф на весь экран (удобно на пюпитре или планшете)"
+                >
+                  <Maximize2 className="w-4 h-4" />
+                  Пюпитр
+                </button>
               </div>
             </div>
 
@@ -795,6 +1048,53 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   С метрономом
                 </button>
               </div>
+
+              {/* Drum Groove selector when Metronome mode is active */}
+              {mode === 'metronome' && (
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-1">
+                  <Drum className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                  <select
+                    value={groovePattern}
+                    onChange={(e) => setGroovePattern(e.target.value as DrumPatternId)}
+                    className="bg-transparent text-xs font-semibold text-sky-200 focus:outline-none cursor-pointer"
+                    title="Барабанный ритм-аккомпанемент вместо простого клика"
+                  >
+                    {DRUM_PATTERNS.map((p) => (
+                      <option key={p.id} value={p.id} className="bg-slate-900 text-slate-100">
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Memory Mode toggle (3 progressive stages) */}
+              <button
+                onClick={cycleMemoryStage}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold cursor-pointer transition ${
+                  memoryStage > 0
+                    ? 'border-purple-400/50 bg-purple-500/20 text-purple-200'
+                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+                title="Режим запоминания: постепенно скрывает подсказки (100% → призрак → слепой режим с автоподсказкой при паузе >3с)"
+              >
+                <Brain className="w-3.5 h-3.5" />
+                {memoryLabel}
+              </button>
+
+              {/* Scrolling Tablature toggle */}
+              <button
+                onClick={() => setShowTabHighway((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold cursor-pointer transition ${
+                  showTabHighway
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+                title="Показать / скрыть бегущую табулатуру над грифом"
+              >
+                <ListMusic className="w-3.5 h-3.5" />
+                Табы
+              </button>
 
               {/* Speed slowdown pills (50% / 75% / 100% / 115%) */}
               <div className="inline-flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
@@ -930,44 +1230,61 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             )}
           </div>
 
-          {/* Real-time Smart Mentor Feedback Banner */}
+          {/* Real-time Smart Mentor Feedback Banner + Visual Left-Hand Guide */}
           {currentStep && !finishedSummary && (
-            <div
-              className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition ${
-                liveMentor.tone === 'good'
-                  ? 'border-emerald-500/40 bg-emerald-500/10'
-                  : liveMentor.tone === 'warn'
-                    ? 'border-amber-500/40 bg-amber-500/10'
-                    : liveMentor.tone === 'error'
-                      ? 'border-rose-500/40 bg-rose-500/10'
-                      : 'border-slate-800 bg-slate-900/75'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className="flex h-11 w-11 items-center justify-center rounded-xl text-lg font-black text-slate-950 shadow-lg shrink-0"
-                  style={{ backgroundColor: FINGER_INFO[currentStep.finger].color }}
-                >
-                  {FINGER_INFO[currentStep.finger].short}
+            <div className="flex flex-col md:flex-row items-stretch gap-3">
+              <div
+                className={`flex-1 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition ${
+                  liveMentor.tone === 'good'
+                    ? 'border-emerald-500/40 bg-emerald-500/10'
+                    : liveMentor.tone === 'warn'
+                      ? 'border-amber-500/40 bg-amber-500/10'
+                      : liveMentor.tone === 'error'
+                        ? 'border-rose-500/40 bg-rose-500/10'
+                        : 'border-slate-800 bg-slate-900/75'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div
+                    className="flex h-11 w-11 items-center justify-center rounded-xl text-lg font-black text-slate-950 shadow-lg shrink-0"
+                    style={{ backgroundColor: FINGER_INFO[currentStep.finger].color }}
+                  >
+                    {effectiveHideGuide ? '?' : FINGER_INFO[currentStep.finger].short}
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-white">
+                      {effectiveHideGuide ? 'Сыграйте следующую ноту по памяти' : liveMentor.headline}
+                    </div>
+                    <div className="text-xs text-slate-300">
+                      {effectiveHideGuide
+                        ? 'Если забудете — подождите 3 секунды, подсказка мягко проявится сама.'
+                        : liveMentor.detail}
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <div className="text-sm font-bold text-white">{liveMentor.headline}</div>
-                  <div className="text-xs text-slate-300">{liveMentor.detail}</div>
-                </div>
-              </div>
 
-              <div className="text-xs text-right text-slate-400">
-                <div>
-                  Струна <strong className="text-white">{currentStep.string}</strong> •{' '}
-                  {currentStep.fret === 0 ? 'открытая' : `${currentStep.fret}-й лад`}
-                </div>
-                <div>Левая: {FINGER_INFO[currentStep.finger].name}</div>
-                {rightHandHint && (
-                  <div className="text-sky-300 font-semibold">
-                    Правая: {rightHandHint.badge}
+                {!effectiveHideGuide && (
+                  <div className="text-xs text-right text-slate-400">
+                    <div>
+                      Струна <strong className="text-white">{currentStep.string}</strong> •{' '}
+                      {currentStep.fret === 0 ? 'открытая' : `${currentStep.fret}-й лад`}
+                    </div>
+                    {rightHandHint && (
+                      <div className="text-sky-300 font-semibold">
+                        Правая: {rightHandHint.badge}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
+
+              {!effectiveHideGuide && (
+                <LeftHandGuide
+                  activeFinger={currentStep.finger}
+                  nextFinger={upcomingSteps[0]?.finger ?? null}
+                  leftHanded={settings.leftHanded}
+                />
+              )}
             </div>
           )}
 
@@ -1041,6 +1358,23 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             </div>
           )}
 
+          {/* Scrolling Tablature (Note Highway) */}
+          {showTabHighway && !finishedSummary && (
+            <TabHighway
+              steps={lesson.steps}
+              stepIndex={stepIndex}
+              active={active}
+              isMatched={isTargetMatchedNow}
+              holdProgress={holdProgress}
+              semitoneOffset={preset.tuningOffset}
+              loopRange={loopEnabled ? [loopStart, loopEnd] : null}
+              hintOpacity={effectiveHintOpacity}
+              hideHints={effectiveHideGuide}
+              onSelectStep={handleSelectTabStep}
+              compact
+            />
+          )}
+
           {/* Animated Interactive Fretboard */}
           <Fretboard
             fretCount={visibleFretCount}
@@ -1059,6 +1393,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             previewVolume={settings.referenceVolume}
             synthTimbre={preset.synthTimbre}
             semitoneOffset={preset.tuningOffset}
+            hintOpacity={effectiveHintOpacity}
+            hideGuide={effectiveHideGuide}
           />
 
           {/* Note sequence timeline */}

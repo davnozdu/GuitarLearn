@@ -8,6 +8,9 @@ import {
   Timer,
   Sparkles,
   Lightbulb,
+  Drum,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type { NoteAttemptStat, UserSettings } from '../../../shared/types';
 import {
@@ -21,9 +24,16 @@ import {
 import type { PitchFrame } from '../audio/pitchEngine';
 import { evaluateLiveMentorFeedback } from '../audio/mentorEngine';
 import { INSTRUMENT_PRESETS, getRightHandHint } from '../audio/instrumentPresets';
-import { playMetronomeClick, playSuccessPing } from '../audio/synth';
+import { playSuccessPing } from '../audio/synth';
+import {
+  DRUM_PATTERNS,
+  GrooveBackingPlayer,
+  type DrumPatternId,
+} from '../audio/drumGrooves';
 import { SPEED_DRILLS } from '../data/curriculum';
 import { Fretboard } from './Fretboard';
+import { TabHighway } from './TabHighway';
+import { LeftHandGuide } from './LeftHandGuide';
 import { api } from '../api/client';
 
 interface SpeedTrainerViewProps {
@@ -54,6 +64,8 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
   const [bpm, setBpm] = useState(drill.bpm);
   const [autoSpeedUp, setAutoSpeedUp] = useState(true);
   const [bpmStep, setBpmStep] = useState(4);
+  const [groovePattern, setGroovePattern] = useState<DrumPatternId>('click');
+  const [zenMode, setZenMode] = useState(false);
   const [active, setActive] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
   const [cycleCount, setCycleCount] = useState(0);
@@ -77,6 +89,23 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
   const timingDeltasRef = useRef<number[]>([]);
   const lastWrongMarkRef = useRef<number>(0);
   const problemMapRef = useRef<Map<string, NoteAttemptStat>>(new Map());
+  const groovePlayerRef = useRef<GrooveBackingPlayer | null>(null);
+
+  useEffect(() => {
+    return () => {
+      groovePlayerRef.current?.dispose();
+      groovePlayerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!zenMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZenMode(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zenMode]);
 
   useEffect(() => {
     const savedBest = bestBpmByLesson[drill.id];
@@ -160,27 +189,35 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     return getRightHandHint(settings.guitarType, currentStep.string, stepIndex);
   }, [settings.guitarType, currentStep, stepIndex]);
 
-  // Metronome loop tracking exact beat timestamp for rhythm drift analysis
+  // Metronome / Drum Groove loop tracking exact beat timestamp for rhythm drift analysis
   useEffect(() => {
     if (!active) {
+      groovePlayerRef.current?.stop();
       setMetronomeBeat(0);
       return;
     }
-    const intervalMs = Math.round((60 / Math.max(30, bpm)) * 1000);
-    let beatIdx = 0;
-    lastBeatTimeRef.current = performance.now();
-    playMetronomeClick(true, settings.metronomeVolume);
-    setMetronomeBeat(1);
-
-    const id = window.setInterval(() => {
-      beatIdx = (beatIdx + 1) % 4;
-      lastBeatTimeRef.current = performance.now();
-      playMetronomeClick(beatIdx === 0, settings.metronomeVolume);
-      setMetronomeBeat(beatIdx + 1);
-    }, intervalMs);
-
-    return () => window.clearInterval(id);
-  }, [active, bpm, settings.metronomeVolume]);
+    if (!groovePlayerRef.current) {
+      groovePlayerRef.current = new GrooveBackingPlayer({
+        bpm,
+        pattern: groovePattern,
+        volume: settings.metronomeVolume,
+        onBeat: (beat1to4, perfTs) => {
+          lastBeatTimeRef.current = perfTs;
+          setMetronomeBeat(beat1to4);
+        },
+      });
+    } else {
+      groovePlayerRef.current.updateConfig({
+        bpm,
+        pattern: groovePattern,
+        volume: settings.metronomeVolume,
+      });
+    }
+    groovePlayerRef.current.start();
+    return () => {
+      groovePlayerRef.current?.stop();
+    };
+  }, [active, bpm, groovePattern, settings.metronomeVolume]);
 
   const completeCycle = useCallback(async () => {
     const durationSec = Math.max(
@@ -377,6 +414,120 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* Fullscreen Zen / Music Stand Overlay */}
+      {zenMode && (
+        <div className="fixed inset-0 z-50 bg-slate-950/98 backdrop-blur-xl flex flex-col justify-between p-4 sm:p-6 overflow-y-auto">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
+            <div className="flex items-center gap-3">
+              <h2 className="text-lg sm:text-xl font-black text-white">{drill.title}</h2>
+              <span className="rounded-lg bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-xs font-mono font-bold text-amber-300">
+                {bpm} BPM
+              </span>
+              {cycleCount > 0 && (
+                <span className="text-xs text-slate-400">Круг {cycleCount + 1}</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {!active ? (
+                <button
+                  onClick={handleStart}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-slate-950 hover:bg-amber-300 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  Старт
+                </button>
+              ) : (
+                <button
+                  onClick={() => setActive(false)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/20 border border-rose-500/40 px-4 py-2 text-xs font-bold text-rose-200 cursor-pointer"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  Стоп
+                </button>
+              )}
+
+              <select
+                value={groovePattern}
+                onChange={(e) => setGroovePattern(e.target.value as DrumPatternId)}
+                className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-2 text-xs text-slate-200"
+              >
+                {DRUM_PATTERNS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    🥁 {p.shortLabel}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                onClick={() => setZenMode(false)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-700 cursor-pointer"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                Выйти (Esc)
+              </button>
+            </div>
+          </div>
+
+          <div className="my-auto py-4 space-y-4 max-w-6xl w-full mx-auto">
+            {currentStep && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex-1 min-w-[240px] rounded-2xl border border-slate-800 bg-slate-900/75 px-4 py-3 flex items-center gap-3">
+                  <div
+                    className="flex h-10 w-10 items-center justify-center rounded-xl text-base font-black text-slate-950 shrink-0"
+                    style={{ backgroundColor: FINGER_INFO[currentStep.finger].color }}
+                  >
+                    {FINGER_INFO[currentStep.finger].short}
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-white">{mentorFeedback.headline}</div>
+                    <div className="text-xs text-slate-300">{mentorFeedback.detail}</div>
+                  </div>
+                </div>
+                <LeftHandGuide
+                  activeFinger={currentStep.finger}
+                  nextFinger={upcomingSteps[0]?.finger ?? null}
+                  leftHanded={settings.leftHanded}
+                  compact
+                />
+              </div>
+            )}
+
+            <TabHighway
+              steps={drill.steps}
+              stepIndex={stepIndex}
+              active={active}
+              isMatched={isMatchedNow}
+              holdProgress={holdProgress}
+              semitoneOffset={preset.tuningOffset}
+            />
+
+            <Fretboard
+              fretCount={preset.fretCount}
+              targetStep={currentStep}
+              upcomingSteps={upcomingSteps}
+              detectedPosition={detectedPosition}
+              detectedNoteName={frame.noteName}
+              centsToTarget={centsToTarget}
+              isMatched={isMatchedNow}
+              isBuzzing={frame.buzzing}
+              holdProgress={holdProgress}
+              signalRms={frame.rms}
+              hitFlashKey={hitFlashKey}
+              leftHanded={settings.leftHanded}
+              showNoteNames={settings.showNoteNames}
+              previewVolume={settings.referenceVolume}
+              synthTimbre={preset.synthTimbre}
+              semitoneOffset={preset.tuningOffset}
+            />
+          </div>
+
+          <div className="text-center text-xs text-slate-500">
+            Тренажёр скорости • Режим пюпитра • Нажмите Esc для выхода
+          </div>
+        </div>
+      )}
+
       {/* Drill List */}
       <aside className="lg:col-span-4 xl:col-span-3 space-y-2">
         <div className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1 mb-2">
@@ -436,7 +587,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
               <p className="mt-1 text-sm text-slate-300">{drill.description}</p>
             </div>
 
-            <div>
+            <div className="flex items-center gap-2">
               {!active ? (
                 <button
                   onClick={handleStart}
@@ -454,6 +605,15 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
                   Стоп
                 </button>
               )}
+
+              <button
+                onClick={() => setZenMode(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2.5 text-sm font-medium text-emerald-300 hover:bg-slate-700 cursor-pointer"
+                title="Развернуть на весь экран (Режим пюпитра)"
+              >
+                <Maximize2 className="w-4 h-4" />
+                Пюпитр
+              </button>
             </div>
           </div>
 
@@ -513,6 +673,22 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
                 <option value={6}>Шаг +6 BPM</option>
               </select>
             )}
+
+            {/* Drum groove selector */}
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1.5">
+              <Drum className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <select
+                value={groovePattern}
+                onChange={(e) => setGroovePattern(e.target.value as DrumPatternId)}
+                className="bg-transparent text-slate-200 font-semibold focus:outline-none cursor-pointer"
+              >
+                {DRUM_PATTERNS.map((p) => (
+                  <option key={p.id} value={p.id} className="bg-slate-900 text-slate-100">
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
 
@@ -532,62 +708,83 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
           </div>
         )}
 
-        {/* Live Mentor + Rhythm Timing Indicator */}
-        <div
-          className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
-            mentorFeedback.tone === 'good'
-              ? 'border-emerald-500/40 bg-emerald-500/10'
-              : mentorFeedback.tone === 'warn'
-                ? 'border-amber-500/40 bg-amber-500/10'
-                : mentorFeedback.tone === 'error'
-                  ? 'border-rose-500/40 bg-rose-500/10'
-                  : 'border-slate-800 bg-slate-900/75'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            {currentStep && (
-              <div
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-base font-black text-slate-950 shrink-0"
-                style={{ backgroundColor: FINGER_INFO[currentStep.finger].color }}
-              >
-                {FINGER_INFO[currentStep.finger].short}
+        {/* Live Mentor + Left-Hand Guide + Rhythm Timing Indicator */}
+        <div className="flex flex-col md:flex-row items-stretch gap-3">
+          <div
+            className={`flex-1 rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
+              mentorFeedback.tone === 'good'
+                ? 'border-emerald-500/40 bg-emerald-500/10'
+                : mentorFeedback.tone === 'warn'
+                  ? 'border-amber-500/40 bg-amber-500/10'
+                  : mentorFeedback.tone === 'error'
+                    ? 'border-rose-500/40 bg-rose-500/10'
+                    : 'border-slate-800 bg-slate-900/75'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              {currentStep && (
+                <div
+                  className="flex h-10 w-10 items-center justify-center rounded-xl text-base font-black text-slate-950 shrink-0"
+                  style={{ backgroundColor: FINGER_INFO[currentStep.finger].color }}
+                >
+                  {FINGER_INFO[currentStep.finger].short}
+                </div>
+              )}
+              <div>
+                <div className="text-sm font-bold text-white">{mentorFeedback.headline}</div>
+                <div className="text-xs text-slate-300">
+                  {mentorFeedback.detail}
+                  {rightHandHint && (
+                    <span className="ml-2 text-sky-300 font-semibold">
+                      • Правая рука: {rightHandHint.badge}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Rhythm timing gauge */}
+            {active && lastTimingDeltaMs !== null && (
+              <div className="rounded-xl bg-slate-950/80 border border-slate-800 px-3 py-1.5 text-center min-w-[140px]">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Попадание в ритм
+                </div>
+                <div
+                  className={`text-xs font-bold font-mono ${
+                    Math.abs(lastTimingDeltaMs) <= 65
+                      ? 'text-emerald-400'
+                      : 'text-amber-300'
+                  }`}
+                >
+                  {Math.abs(lastTimingDeltaMs) <= 65
+                    ? 'Точно в долю ✓'
+                    : lastTimingDeltaMs < 0
+                      ? `Спешите (${lastTimingDeltaMs} мс)`
+                      : `Позже (+${lastTimingDeltaMs} мс)`}
+                </div>
               </div>
             )}
-            <div>
-              <div className="text-sm font-bold text-white">{mentorFeedback.headline}</div>
-              <div className="text-xs text-slate-300">
-                {mentorFeedback.detail}
-                {rightHandHint && (
-                  <span className="ml-2 text-sky-300 font-semibold">
-                    • Правая рука: {rightHandHint.badge}
-                  </span>
-                )}
-              </div>
-            </div>
           </div>
 
-          {/* Rhythm timing gauge */}
-          {active && lastTimingDeltaMs !== null && (
-            <div className="rounded-xl bg-slate-950/80 border border-slate-800 px-3 py-1.5 text-center min-w-[140px]">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                Попадание в ритм
-              </div>
-              <div
-                className={`text-xs font-bold font-mono ${
-                  Math.abs(lastTimingDeltaMs) <= 65
-                    ? 'text-emerald-400'
-                    : 'text-amber-300'
-                }`}
-              >
-                {Math.abs(lastTimingDeltaMs) <= 65
-                  ? 'Точно в долю ✓'
-                  : lastTimingDeltaMs < 0
-                    ? `Спешите (${lastTimingDeltaMs} мс)`
-                    : `Позже (+${lastTimingDeltaMs} мс)`}
-              </div>
-            </div>
+          {currentStep && (
+            <LeftHandGuide
+              activeFinger={currentStep.finger}
+              nextFinger={upcomingSteps[0]?.finger ?? null}
+              leftHanded={settings.leftHanded}
+            />
           )}
         </div>
+
+        {/* Scrolling Tablature */}
+        <TabHighway
+          steps={drill.steps}
+          stepIndex={stepIndex}
+          active={active}
+          isMatched={isMatchedNow}
+          holdProgress={holdProgress}
+          semitoneOffset={preset.tuningOffset}
+          compact
+        />
 
         {/* Animated Fretboard */}
         <Fretboard

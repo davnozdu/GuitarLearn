@@ -8,9 +8,11 @@ import {
   VolumeX,
   Mic,
   Activity,
+  Drum,
 } from 'lucide-react';
 import type { UserSettings } from '../../../shared/types';
 import type { PitchFrame } from '../audio/pitchEngine';
+import { DRUM_PATTERNS, type DrumPatternId } from '../audio/drumGrooves';
 import {
   PrecisionMetronome,
   getTempoMarking,
@@ -67,6 +69,7 @@ export const MetronomeView: React.FC<MetronomeViewProps> = ({
   const [beatLevels, setBeatLevels] = useState<BeatLevel[]>([2, 1, 1, 1]);
   const [subdivision, setSubdivision] = useState<Subdivision>(1);
   const [timbre, setTimbre] = useState<ClickTimbre>('woodblock');
+  const [groovePattern, setGroovePattern] = useState<DrumPatternId>('click');
   const [muteEvery4thBar, setMuteEvery4thBar] = useState(false);
   const [autoAccelBars, setAutoAccelBars] = useState(0); // 0 = off, 4, 8
   const [autoAccelStep, setAutoAccelStep] = useState(4);
@@ -90,6 +93,7 @@ export const MetronomeView: React.FC<MetronomeViewProps> = ({
         subdivision,
         beatLevels,
         timbre,
+        groovePattern,
         volume: settings.metronomeVolume,
         muteEvery4thBar,
         autoAccelBars,
@@ -113,6 +117,7 @@ export const MetronomeView: React.FC<MetronomeViewProps> = ({
       subdivision,
       beatLevels,
       timbre,
+      groovePattern,
       volume: settings.metronomeVolume,
       muteEvery4thBar,
       autoAccelBars,
@@ -124,6 +129,7 @@ export const MetronomeView: React.FC<MetronomeViewProps> = ({
     subdivision,
     beatLevels,
     timbre,
+    groovePattern,
     settings.metronomeVolume,
     muteEvery4thBar,
     autoAccelBars,
@@ -350,6 +356,39 @@ export const MetronomeView: React.FC<MetronomeViewProps> = ({
                 ? '🤫 Тихий такт — держите ритм самостоятельно!'
                 : 'Нажмите на любую долю, чтобы переключить акцент / обычную / тишину.'}
             </p>
+          </div>
+        </div>
+
+        {/* Drum Groove Strip (Live Web Audio Drum Synth) */}
+        <div className="rounded-2xl border border-slate-800 bg-slate-950/65 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
+              <Drum className="w-4 h-4 text-sky-400" />
+              Живой барабанный грув (вместо сухого клика)
+            </div>
+            <span className="text-[11px] text-slate-400">
+              {DRUM_PATTERNS.find((p) => p.id === groovePattern)?.description}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {DRUM_PATTERNS.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => {
+                  setGroovePattern(p.id);
+                  if (p.id !== 'click' && beatsPerBar !== 4) {
+                    handleTimeSigChange(4);
+                  }
+                }}
+                className={`rounded-xl border px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                  groovePattern === p.id
+                    ? 'border-sky-400 bg-sky-500/20 text-sky-200 shadow-md shadow-sky-500/10'
+                    : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
           </div>
         </div>
 

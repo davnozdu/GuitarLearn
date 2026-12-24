@@ -1,3 +1,10 @@
+import {
+  DRUM_PATTERNS,
+  getPatternHitsForStep,
+  triggerDrumVoice,
+  type DrumPatternId,
+} from './drumGrooves';
+
 export type ClickTimbre = 'woodblock' | 'mechanical' | 'digital' | 'drum';
 export type BeatLevel = 0 | 1 | 2; // 0 = mute, 1 = normal, 2 = accent
 export type Subdivision = 1 | 2 | 3 | 4; // quarter, eighth, triplet, sixteenth
@@ -17,6 +24,7 @@ export interface MetronomeConfig {
   subdivision: Subdivision;
   beatLevels: BeatLevel[];
   timbre: ClickTimbre;
+  groovePattern: DrumPatternId;
   volume: number;       // 0..1
   muteEvery4thBar: boolean;
   autoAccelBars: number; // 0 = off, else increment BPM every N bars
@@ -136,7 +144,7 @@ export class PrecisionMetronome {
 
   private scheduleSubNote(audioTime: number): void {
     if (!this.ctx) return;
-    const { beatLevels, timbre, volume, muteEvery4thBar, bpm } = this.config;
+    const { beatLevels, timbre, groovePattern, volume, muteEvery4thBar, bpm } = this.config;
     const barIdx = this.currentBar;
     const beatIdx = this.currentBeat;
     const subIdx = this.currentSub;
@@ -144,10 +152,21 @@ export class PrecisionMetronome {
     const mutedBar = muteEvery4thBar && barIdx % 4 === 3;
     const level: BeatLevel = beatLevels[beatIdx] ?? (beatIdx === 0 ? 2 : 1);
 
-    if (!mutedBar && level > 0) {
-      const isAccent = subIdx === 0 && level === 2;
-      const isSub = subIdx > 0;
-      this.triggerClickSound(this.ctx, audioTime, timbre, volume, isAccent, isSub);
+    if (!mutedBar) {
+      if (groovePattern && groovePattern !== 'click') {
+        const meta =
+          DRUM_PATTERNS.find((p) => p.id === groovePattern) ?? DRUM_PATTERNS[0];
+        const stepsPerBeat = meta.stepsPerBeat;
+        const cycleStep = (barIdx * this.config.beatsPerBar + beatIdx) * stepsPerBeat + subIdx;
+        const hits = getPatternHitsForStep(groovePattern, cycleStep);
+        for (const h of hits) {
+          triggerDrumVoice(this.ctx, audioTime, h.voice, h.velocity, volume);
+        }
+      } else if (level > 0) {
+        const isAccent = subIdx === 0 && level === 2;
+        const isSub = subIdx > 0;
+        this.triggerClickSound(this.ctx, audioTime, timbre, volume, isAccent, isSub);
+      }
     }
 
     const delayMs = Math.max(0, (audioTime - this.ctx.currentTime) * 1000);
@@ -171,10 +190,14 @@ export class PrecisionMetronome {
 
   private advanceStep(): void {
     const secondsPerBeat = 60 / Math.max(30, this.config.bpm);
-    this.nextNoteTime += secondsPerBeat / this.config.subdivision;
+    const activeSub =
+      this.config.groovePattern && this.config.groovePattern !== 'click'
+        ? (DRUM_PATTERNS.find((p) => p.id === this.config.groovePattern)?.stepsPerBeat ?? 2)
+        : this.config.subdivision;
+    this.nextNoteTime += secondsPerBeat / activeSub;
 
     this.currentSub += 1;
-    if (this.currentSub >= this.config.subdivision) {
+    if (this.currentSub >= activeSub) {
       this.currentSub = 0;
       this.currentBeat += 1;
       if (this.currentBeat >= this.config.beatsPerBar) {

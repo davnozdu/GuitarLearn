@@ -19,6 +19,7 @@ const EMPTY_FRAME: PitchFrame = {
   chroma: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   detectedChord: null,
   chordConfidence: 0,
+  waveform: new Array<number>(48).fill(0),
   timestamp: 0,
 };
 

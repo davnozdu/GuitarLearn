@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CircleDot, Square, CheckCircle2 } from 'lucide-react';
+import { CircleDot, Square, CheckCircle2, Activity } from 'lucide-react';
 import type { UserSettings } from '../../../shared/types';
 import { pickBestPositionForMidi } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
@@ -49,6 +49,20 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
       preset.tuningOffset
     );
   }, [frame.midi, preset.fretCount, preset.tuningOffset]);
+
+  const wavePoints = useMemo(() => {
+    const samples = frame.waveform;
+    if (!samples || samples.length === 0) return '0,32 480,32';
+    const w = 480;
+    const mid = 32;
+    return samples
+      .map((v, i) => {
+        const x = ((i / Math.max(1, samples.length - 1)) * w).toFixed(1);
+        const y = (mid - v * 26).toFixed(1);
+        return `${x},${y}`;
+      })
+      .join(' ');
+  }, [frame.waveform]);
 
   const handleToggleRecord = async () => {
     setSavedNotice(null);
@@ -209,6 +223,38 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
                 : 'Ровное звучание'}
           </div>
         </div>
+      </div>
+
+      {/* Live Guitar Waveform Oscilloscope */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-950/85 px-4 py-3 flex items-center gap-4">
+        <div className="shrink-0">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+            <Activity className="w-3.5 h-3.5 text-emerald-400" />
+            Осциллограф
+          </div>
+          <div className="text-[10px] text-slate-500">
+            {frame.active ? (frame.buzzing ? 'Неровный сигнал' : 'Чистая волна') : 'Ожидание звука'}
+          </div>
+        </div>
+        <svg viewBox="0 0 480 64" className="w-full h-14 overflow-visible">
+          <line x1={0} y1={32} x2={480} y2={32} stroke="rgba(148,163,184,0.18)" strokeWidth={1} />
+          <polyline
+            fill="none"
+            stroke={
+              !connected
+                ? '#475569'
+                : frame.buzzing
+                  ? '#fbbf24'
+                  : frame.active
+                    ? '#34d399'
+                    : '#38bdf8'
+            }
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={wavePoints}
+          />
+        </svg>
       </div>
 
       <Fretboard

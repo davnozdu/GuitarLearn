@@ -11,6 +11,7 @@ import {
   Layers,
   Timer,
   LogOut,
+  Ear,
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
@@ -34,6 +35,7 @@ import { PracticeView } from './components/PracticeView';
 import { SpeedTrainerView } from './components/SpeedTrainerView';
 import { ChordTrainerView } from './components/ChordTrainerView';
 import { FreePlayView } from './components/FreePlayView';
+import { EarTrainingView } from './components/EarTrainingView';
 import { ProgressView } from './components/ProgressView';
 import { SongsView } from './components/SongsView';
 import { SettingsView } from './components/SettingsView';
@@ -45,6 +47,7 @@ type TabId =
   | 'speed'
   | 'chords'
   | 'metronome'
+  | 'ear'
   | 'tuner'
   | 'freeplay'
   | 'progress'
@@ -60,6 +63,7 @@ const TABS: {
   { id: 'speed', label: 'Скорость', icon: Zap },
   { id: 'chords', label: 'Аккорды', icon: Layers },
   { id: 'metronome', label: 'Метроном', icon: Timer },
+  { id: 'ear', label: 'Слух', icon: Ear },
   { id: 'tuner', label: 'Тюнер', icon: Gauge },
   { id: 'freeplay', label: 'Свободно', icon: Waves },
   { id: 'songs', label: 'Песни / GP', icon: Music },
@@ -341,6 +345,16 @@ export function App() {
             settings={settings}
             onConnect={() => void audio.start()}
             onUpdateSettings={handleUpdateSettings}
+          />
+        )}
+
+        {activeTab === 'ear' && (
+          <EarTrainingView
+            frame={audio.frame}
+            connected={audio.connected}
+            settings={settings}
+            onConnect={() => void audio.start()}
+            onSessionSaved={() => void refreshData()}
           />
         )}
 

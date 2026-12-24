@@ -21,6 +21,7 @@ export interface PitchFrame {
   chroma: number[];        // 12-bin normalized chromagram (0=C..11=B) for real-time chord detection
   detectedChord: string | null;
   chordConfidence: number; // 0..1
+  waveform: number[];      // 48 normalized samples (-1..1) for live oscilloscope
   timestamp: number;
 }
 
@@ -30,6 +31,20 @@ export interface AudioDeviceOption {
 }
 
 const ZERO_CHROMA = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const WAVEFORM_POINTS = 48;
+
+function downsampleWaveform(buf: Float32Array, points = WAVEFORM_POINTS): number[] {
+  const out = new Array<number>(points);
+  // Sample the middle 1024 frames (~23 ms at 44.1 kHz — roughly 2–5 guitar wave cycles)
+  const span = Math.min(buf.length, 1024);
+  const step = span / points;
+  for (let i = 0; i < points; i++) {
+    const idx = Math.floor(i * step);
+    const val = buf[idx] ?? 0;
+    out[i] = Math.max(-1, Math.min(1, val * 2.2));
+  }
+  return out;
+}
 
 function makeAmpDriveCurve(amount: number): Float32Array<ArrayBuffer> {
   const n = 2048;
@@ -319,6 +334,7 @@ export class GuitarAudioEngine {
       sumSq += v * v;
     }
     const rms = Math.sqrt(sumSq / this.timeBuffer.length);
+    const waveform = downsampleWaveform(this.timeBuffer);
     const now = performance.now();
 
     if (rms < this.noiseGate) {
@@ -339,6 +355,7 @@ export class GuitarAudioEngine {
         chroma: [...this.smoothedChroma],
         detectedChord: null,
         chordConfidence: 0,
+        waveform,
         timestamp: now,
       });
       return;
@@ -375,6 +392,7 @@ export class GuitarAudioEngine {
         chroma: [...this.smoothedChroma],
         detectedChord: chordEval.detectedChord,
         chordConfidence: chordEval.confidence,
+        waveform,
         timestamp: now,
       });
       return;
@@ -404,6 +422,7 @@ export class GuitarAudioEngine {
       chroma: [...this.smoothedChroma],
       detectedChord: chordEval.detectedChord,
       chordConfidence: chordEval.confidence,
+      waveform,
       timestamp: now,
     });
   };

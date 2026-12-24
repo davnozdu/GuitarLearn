@@ -28,6 +28,7 @@ import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { playFretNote, playMetronomeClick, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
+import { ChordBox } from './ChordBox';
 import { api } from '../api/client';
 
 interface ChordTrainerViewProps {
@@ -460,47 +461,57 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
 
       {/* Active Chord Info + Real-Time Chromagram */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Chord fingering summary card */}
-        <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-start justify-between">
-            <div>
-              <div className="text-4xl font-black text-white">{activeChord.name}</div>
-              <div className="text-sm text-sky-300">{activeChord.ruName}</div>
-            </div>
-            <button
-              onClick={strumReferenceChord}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
-            >
-              <Volume2 className="w-4 h-4 text-emerald-400" />
-              Послушать аккорд
-            </button>
-          </div>
+        {/* Chord fingering summary card + Classic Vertical Chord Box */}
+        <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/75 p-4 sm:p-5 flex flex-col justify-between gap-4">
+          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
+            <ChordBox
+              chord={activeChord}
+              leftHanded={settings.leftHanded}
+              highlightString={activeArpeggioStep?.string ?? null}
+            />
 
-          {/* String-by-string fingering grid */}
-          <div className="grid grid-cols-6 gap-1.5 text-center">
-            {activeChord.fingering.map((f) => (
-              <div
-                key={f.string}
-                className={`rounded-xl border p-2 ${
-                  f.fret === -1
-                    ? 'border-rose-500/30 bg-rose-500/10'
-                    : f.fret === 0
-                      ? 'border-sky-500/30 bg-sky-500/10'
-                      : 'border-emerald-500/30 bg-emerald-500/10'
-                }`}
-              >
-                <div className="text-[10px] text-slate-400">{f.string}-я</div>
-                <div className="text-sm font-black text-white mt-0.5">
-                  {f.fret === -1 ? '✕' : f.fret === 0 ? '0' : `${f.fret} л.`}
+            <div className="flex-1 w-full flex flex-col justify-between gap-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-3xl font-black text-white">{activeChord.name}</div>
+                  <div className="text-xs text-sky-300">{activeChord.ruName}</div>
                 </div>
-                <div className="text-[10px] text-slate-300">
-                  {f.fret === -1 ? 'не игр.' : f.fret === 0 ? 'откр.' : `${f.finger} п.`}
-                </div>
+                <button
+                  onClick={strumReferenceChord}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer shrink-0"
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                  Звук
+                </button>
               </div>
-            ))}
-          </div>
 
-          <p className="text-xs text-slate-300 leading-relaxed">{activeChord.tip}</p>
+              {/* String-by-string fingering grid */}
+              <div className="grid grid-cols-6 gap-1 text-center">
+                {activeChord.fingering.map((f) => (
+                  <div
+                    key={f.string}
+                    className={`rounded-lg border py-1.5 px-0.5 ${
+                      f.fret === -1
+                        ? 'border-rose-500/30 bg-rose-500/10'
+                        : f.fret === 0
+                          ? 'border-sky-500/30 bg-sky-500/10'
+                          : 'border-emerald-500/30 bg-emerald-500/10'
+                    }`}
+                  >
+                    <div className="text-[9px] text-slate-400">{f.string}-я</div>
+                    <div className="text-xs font-black text-white mt-0.5">
+                      {f.fret === -1 ? '✕' : f.fret === 0 ? '0' : `${f.fret}л`}
+                    </div>
+                    <div className="text-[9px] text-slate-300">
+                      {f.fret === -1 ? '—' : f.fret === 0 ? 'отк' : `${f.finger}п`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <p className="text-xs text-slate-300 leading-relaxed">{activeChord.tip}</p>
+            </div>
+          </div>
         </div>
 
         {/* Live 12-Bin Chromagram & Match Meter */}
