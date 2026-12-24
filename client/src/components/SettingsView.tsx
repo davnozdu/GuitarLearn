@@ -306,13 +306,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3 cursor-pointer">
             <div>
-              <div className="text-sm font-medium text-white">Подписи нот на грифе</div>
-              <div className="text-xs text-slate-400">Показывать E2, A2, C4 над точкой</div>
+              <div className="text-sm font-medium text-white">Подписи нот на целевой точке</div>
+              <div className="text-xs text-slate-400">Показывать E2, A2, C4 над текущей нотой</div>
             </div>
             <input
               type="checkbox"
               checked={settings.showNoteNames}
               onChange={(e) => onUpdateSettings({ showNoteNames: e.target.checked })}
+              className="h-4 w-4 accent-emerald-500"
+            />
+          </label>
+
+          <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3 cursor-pointer">
+            <div>
+              <div className="text-sm font-medium text-white">Карта всех нот на грифе</div>
+              <div className="text-xs text-slate-400">Нанести названия нот на каждый лад для запоминания</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.showFretboardNotes}
+              onChange={(e) => onUpdateSettings({ showFretboardNotes: e.target.checked })}
+              className="h-4 w-4 accent-emerald-500"
+            />
+          </label>
+
+          <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3 cursor-pointer">
+            <div>
+              <div className="text-sm font-medium text-white">Нотный стан рядом с табами</div>
+              <div className="text-xs text-slate-400">Выводить ноты на скрипичном ключе вместе с табулатурой</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.showStaffNotation}
+              onChange={(e) => onUpdateSettings({ showStaffNotation: e.target.checked })}
               className="h-4 w-4 accent-emerald-500"
             />
           </label>

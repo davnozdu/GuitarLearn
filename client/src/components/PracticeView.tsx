@@ -24,6 +24,7 @@ import {
   SlidersHorizontal,
   ChevronDown,
   ChevronUp,
+  Music2,
 } from 'lucide-react';
 import type {
   AiAnalysisResponse,
@@ -64,6 +65,7 @@ import {
 } from '../audio/drumGrooves';
 import { Fretboard } from './Fretboard';
 import { TabHighway } from './TabHighway';
+import { StaffHighway } from './StaffNotation';
 import { LeftHandGuide } from './LeftHandGuide';
 import { api } from '../api/client';
 
@@ -82,6 +84,7 @@ interface PracticeViewProps {
   onSessionSaved: () => void;
   onNavigateTab: (tab: 'tuner' | 'lessons' | 'speed' | 'chords') => void;
   onBeforeStart?: (proceed: () => void) => void;
+  onUpdateSettings?: (patch: Partial<UserSettings>) => void;
 }
 
 const CATEGORY_LABELS: Record<LessonCategory | 'all', string> = {
@@ -121,6 +124,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   onSessionSaved,
   onNavigateTab,
   onBeforeStart,
+  onUpdateSettings,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<LessonCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -208,10 +212,21 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const cleanHitsRef = useRef<number>(0);
   const wrongSamplesRef = useRef<number>(0);
   const lastWrongMarkRef = useRef<number>(0);
-  const previewTimersRef = useRef<number[]>([]);
+  const previewTimerRef = useRef<number | null>(null);
+  const previewRunningRef = useRef<boolean>(false);
+  const effectiveBpmRef = useRef<number>(lesson?.bpm ?? settings.defaultBpm);
+  const refVolRef = useRef<number>(settings.referenceVolume);
+  const timbreRef = useRef(preset.synthTimbre);
+  const offsetRef = useRef(preset.tuningOffset);
 
   useEffect(() => {
     if (lesson) {
+      previewRunningRef.current = false;
+      if (previewTimerRef.current !== null) {
+        window.clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+      setIsPreviewPlaying(false);
       setBpm(lesson.bpm);
       setSpeedScale(1);
       setLoopEnabled(false);
@@ -228,7 +243,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   useEffect(() => {
     return () => {
-      previewTimersRef.current.forEach((t) => window.clearTimeout(t));
+      previewRunningRef.current = false;
+      if (previewTimerRef.current !== null) {
+        window.clearTimeout(previewTimerRef.current);
+      }
       groovePlayerRef.current?.dispose();
       groovePlayerRef.current = null;
     };
@@ -255,6 +273,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   }, [active, memoryStage, stepIndex, finishedSummary]);
 
   const effectiveBpm = Math.max(30, Math.round(bpm * speedScale));
+  effectiveBpmRef.current = effectiveBpm;
+  refVolRef.current = settings.referenceVolume;
+  timbreRef.current = preset.synthTimbre;
+  offsetRef.current = preset.tuningOffset;
   const currentStep = lesson?.steps[stepIndex] ?? null;
   const upcomingSteps = useMemo(() => {
     if (!lesson) return [];
@@ -465,7 +487,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     }
   }, [lesson, effectiveBpm, mode, isRecording, onStopRecording, onSessionSaved]);
 
-  // High-precision Web Audio metronome / drum groove backing loop
+  // Start / Stop GrooveBackingPlayer ONLY when active or mode changes (zero glitches when changing speed live!)
   useEffect(() => {
     if (!active || mode !== 'metronome') {
       groovePlayerRef.current?.stop();
@@ -474,14 +496,14 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     }
     if (!groovePlayerRef.current) {
       groovePlayerRef.current = new GrooveBackingPlayer({
-        bpm: effectiveBpm,
+        bpm: effectiveBpmRef.current,
         pattern: groovePattern,
         volume: settings.metronomeVolume,
         onBeat: (b) => setMetronomeBeat(b),
       });
     } else {
       groovePlayerRef.current.updateConfig({
-        bpm: effectiveBpm,
+        bpm: effectiveBpmRef.current,
         pattern: groovePattern,
         volume: settings.metronomeVolume,
       });
@@ -490,7 +512,16 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     return () => {
       groovePlayerRef.current?.stop();
     };
-  }, [active, mode, effectiveBpm, groovePattern, settings.metronomeVolume]);
+  }, [active, mode]);
+
+  // Live on-the-fly speed, groove & volume updates WITHOUT stopping playback!
+  useEffect(() => {
+    groovePlayerRef.current?.updateConfig({
+      bpm: effectiveBpm,
+      pattern: groovePattern,
+      volume: settings.metronomeVolume,
+    });
+  }, [effectiveBpm, groovePattern, settings.metronomeVolume]);
 
   // Real-time pitch evaluation loop
   useEffect(() => {
@@ -604,6 +635,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   const runStartPractice = () => {
     if (!lesson) return;
+    // Stop live audio preview cleanly if it was playing
+    previewRunningRef.current = false;
+    if (previewTimerRef.current !== null) {
+      window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    setIsPreviewPlaying(false);
     if (!connected) onConnect();
     metricsRef.current = new Map();
     cleanHitsRef.current = 0;
@@ -644,39 +682,63 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     }
   };
 
+  // Dynamic step-by-step preview player: changing speed (50%/75%/100%/115%) takes effect IMMEDIATELY on the next beat!
   const previewLessonAudio = () => {
     if (!lesson) return;
-    previewTimersRef.current.forEach((t) => window.clearTimeout(t));
-    previewTimersRef.current = [];
 
-    if (isPreviewPlaying) {
+    if (previewRunningRef.current) {
+      previewRunningRef.current = false;
+      if (previewTimerRef.current !== null) {
+        window.clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
       setIsPreviewPlaying(false);
       return;
     }
 
-    setIsPreviewPlaying(true);
-    const beatMs = Math.round((60 / Math.max(40, effectiveBpm)) * 1000);
-    const startIdx = loopEnabled ? loopStart : 0;
+    const startIdx = loopEnabled ? loopStart : stepIndex < lesson.steps.length - 1 ? stepIndex : 0;
     const endIdx = loopEnabled
       ? Math.min(lesson.steps.length - 1, Math.max(loopStart, loopEnd))
-      : Math.min(lesson.steps.length - 1, startIdx + 31);
-    const slice = lesson.steps.slice(startIdx, endIdx + 1);
+      : lesson.steps.length - 1;
 
-    slice.forEach((step, idx) => {
-      const timer = window.setTimeout(() => {
-        playFretNote(
-          step.string,
-          step.fret,
-          settings.referenceVolume,
-          preset.synthTimbre,
-          preset.tuningOffset
-        );
-        if (idx === slice.length - 1) {
-          setIsPreviewPlaying(false);
+    previewRunningRef.current = true;
+    setIsPreviewPlaying(true);
+
+    const playNext = (idx: number) => {
+      if (!previewRunningRef.current || idx > endIdx || !lesson.steps[idx]) {
+        previewRunningRef.current = false;
+        setIsPreviewPlaying(false);
+        return;
+      }
+
+      const step = lesson.steps[idx];
+      setStepIndex(idx);
+      playFretNote(
+        step.string,
+        step.fret,
+        refVolRef.current,
+        timbreRef.current,
+        offsetRef.current
+      );
+
+      const beats = step.beats && step.beats > 0 ? step.beats : 1;
+      const beatMs = Math.round((60 / Math.max(30, effectiveBpmRef.current)) * 1000 * beats);
+      const nextIdx = idx + 1;
+      if (nextIdx > endIdx) {
+        if (loopEnabled) {
+          previewTimerRef.current = window.setTimeout(() => playNext(startIdx), beatMs);
+        } else {
+          previewTimerRef.current = window.setTimeout(() => {
+            previewRunningRef.current = false;
+            setIsPreviewPlaying(false);
+          }, beatMs);
         }
-      }, idx * beatMs);
-      previewTimersRef.current.push(timer);
-    });
+      } else {
+        previewTimerRef.current = window.setTimeout(() => playNext(nextIdx), beatMs);
+      }
+    };
+
+    playNext(startIdx);
   };
 
   const nextLessonInList = useMemo(() => {
@@ -834,10 +896,23 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               </div>
             )}
 
+            {settings.showStaffNotation && (
+              <StaffHighway
+                steps={lesson.steps}
+                stepIndex={stepIndex}
+                active={active || isPreviewPlaying}
+                isMatched={isTargetMatchedNow}
+                semitoneOffset={preset.tuningOffset}
+                hintOpacity={effectiveHintOpacity}
+                hideHints={effectiveHideGuide}
+                onSelectStep={handleSelectTabStep}
+              />
+            )}
+
             <TabHighway
               steps={lesson.steps}
               stepIndex={stepIndex}
-              active={active}
+              active={active || isPreviewPlaying}
               isMatched={isTargetMatchedNow}
               holdProgress={holdProgress}
               semitoneOffset={preset.tuningOffset}
@@ -861,6 +936,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               hitFlashKey={hitFlashKey}
               leftHanded={settings.leftHanded}
               showNoteNames={settings.showNoteNames}
+              showAllNotes={settings.showFretboardNotes}
               previewVolume={settings.referenceVolume}
               synthTimbre={preset.synthTimbre}
               semitoneOffset={preset.tuningOffset}
@@ -1191,6 +1267,25 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                     Табулатура: {showTabHighway ? 'ВКЛ' : 'ВЫКЛ'}
                   </button>
 
+                  {onUpdateSettings && (
+                    <button
+                      onClick={() =>
+                        onUpdateSettings({
+                          showStaffNotation: !settings.showStaffNotation,
+                        })
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold cursor-pointer transition ${
+                        settings.showStaffNotation
+                          ? 'border-sky-500/45 bg-sky-500/15 text-sky-200'
+                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                      }`}
+                      title="Выводить классические ноты на скрипичном стане над табулатурой"
+                    >
+                      <Music2 className="w-3.5 h-3.5" />
+                      Нотный стан: {settings.showStaffNotation ? 'ВКЛ' : 'ВЫКЛ'}
+                    </button>
+                  )}
+
                   <button
                     onClick={cycleMemoryStage}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold cursor-pointer transition ${
@@ -1428,12 +1523,26 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             </div>
           )}
 
+          {/* Classical Treble-Clef Staff Notation (synchronized right above tablature!) */}
+          {settings.showStaffNotation && !finishedSummary && (
+            <StaffHighway
+              steps={lesson.steps}
+              stepIndex={stepIndex}
+              active={active || isPreviewPlaying}
+              isMatched={isTargetMatchedNow}
+              semitoneOffset={preset.tuningOffset}
+              hintOpacity={effectiveHintOpacity}
+              hideHints={effectiveHideGuide}
+              onSelectStep={handleSelectTabStep}
+            />
+          )}
+
           {/* Scrolling Tablature (Note Highway) */}
           {showTabHighway && !finishedSummary && (
             <TabHighway
               steps={lesson.steps}
               stepIndex={stepIndex}
-              active={active}
+              active={active || isPreviewPlaying}
               isMatched={isTargetMatchedNow}
               holdProgress={holdProgress}
               semitoneOffset={preset.tuningOffset}
@@ -1460,6 +1569,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             hitFlashKey={hitFlashKey}
             leftHanded={settings.leftHanded}
             showNoteNames={settings.showNoteNames}
+            showAllNotes={settings.showFretboardNotes}
             previewVolume={settings.referenceVolume}
             synthTimbre={preset.synthTimbre}
             semitoneOffset={preset.tuningOffset}

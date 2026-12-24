@@ -5,6 +5,7 @@ import {
   STANDARD_STRINGS,
   fretToMidi,
   fretToNoteName,
+  midiToNoteInfo,
   type FretPosition,
 } from '../audio/musicTheory';
 import { playFretNote } from '../audio/synth';
@@ -57,6 +58,8 @@ export interface FretboardProps {
   hintOpacity?: number;
   /** Hide target & upcoming guide markers completely (Memory Mode stage 3) */
   hideGuide?: boolean;
+  /** Overlay note names across EVERY fret on all 6 strings for visual fretboard memorization */
+  showAllNotes?: boolean;
 }
 
 const INLAY_FRETS = [3, 5, 7, 9, 12, 15];
@@ -85,6 +88,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
   semitoneOffset = 0,
   hintOpacity = 1,
   hideGuide = false,
+  showAllNotes = false,
 }) => {
   const [vibPhase, setVibPhase] = useState(0);
   const [clickedFlash, setClickedFlash] = useState<{
@@ -490,6 +494,63 @@ export const Fretboard: React.FC<FretboardProps> = ({
             </g>
           );
         })}
+
+        {/* Optional Full-Fretboard Note Map Overlay (for visual memorization of all notes on every fret) */}
+        {showAllNotes &&
+          STANDARD_STRINGS.map((str) =>
+            Array.from({ length: fretCount + 1 }, (_, fret) => {
+              // Skip if target or extra marker already sits right on this fret
+              if (
+                !hideGuide &&
+                targetStep &&
+                targetStep.string === str.stringNumber &&
+                targetStep.fret === fret
+              ) {
+                return null;
+              }
+              if (
+                extraMarkers.some(
+                  (m) => m.string === str.stringNumber && m.fret === fret
+                )
+              ) {
+                return null;
+              }
+              const midi = fretToMidi(str.stringNumber, fret, semitoneOffset);
+              const info = midiToNoteInfo(midi);
+              const isSharp = info.note.includes('#');
+              const cx = fretCenterX(fret);
+              const cy = stringY(str.stringNumber);
+
+              return (
+                <g
+                  key={`allnote-${str.stringNumber}-${fret}`}
+                  className="pointer-events-none"
+                  opacity={isSharp ? 0.52 : 0.88}
+                >
+                  <rect
+                    x={cx - (isSharp ? 11 : 10)}
+                    y={cy - 8.5}
+                    width={isSharp ? 22 : 20}
+                    height={17}
+                    rx={8.5}
+                    fill={isSharp ? '#0f172a' : '#1e293b'}
+                    stroke={isSharp ? '#334155' : '#475569'}
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={cx}
+                    y={cy + 3.5}
+                    textAnchor="middle"
+                    fill={isSharp ? '#94a3b8' : '#e2e8f0'}
+                    fontSize={isSharp ? '8.5' : '9.5'}
+                    fontWeight={isSharp ? '600' : '800'}
+                  >
+                    {info.note}
+                  </text>
+                </g>
+              );
+            })
+          )}
 
         {/* Clickable hit zones */}
         {STANDARD_STRINGS.map((str) =>

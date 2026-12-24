@@ -21,6 +21,10 @@ export interface UserSettings {
   metronomeVolume: number;    // 0 - 1
   referenceVolume: number;    // 0 - 1
   showNoteNames: boolean;
+  /** Overlay every fret's note name across the entire fretboard for visual memorization */
+  showFretboardNotes: boolean;
+  /** Show classical treble-clef staff notation above tablature */
+  showStaffNotation: boolean;
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -39,6 +43,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   metronomeVolume: 0.5,
   referenceVolume: 0.65,
   showNoteNames: true,
+  showFretboardNotes: false,
+  showStaffNotation: true,
 };
 
 export interface NoteStep {

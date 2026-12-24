@@ -14,6 +14,7 @@ import {
   Ear,
   GraduationCap,
   Wrench,
+  Music2,
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
@@ -38,6 +39,7 @@ import { SpeedTrainerView } from './components/SpeedTrainerView';
 import { ChordTrainerView } from './components/ChordTrainerView';
 import { FreePlayView } from './components/FreePlayView';
 import { EarTrainingView } from './components/EarTrainingView';
+import { NoteTrainerView } from './components/NoteTrainerView';
 import { ProgressView } from './components/ProgressView';
 import { SongsView } from './components/SongsView';
 import { SettingsView } from './components/SettingsView';
@@ -46,6 +48,7 @@ import { AuthGate } from './components/AuthGate';
 
 type TabId =
   | 'lessons'
+  | 'notes'
   | 'speed'
   | 'chords'
   | 'ear'
@@ -77,6 +80,7 @@ const LEARN_SUBTABS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: 'lessons', label: 'Уроки', hint: 'Пошаговый разбор и песни', icon: BookOpen },
+  { id: 'notes', label: 'Тренажёр нот', hint: 'Изучение нот на грифе и нотном стане', icon: Music2 },
   { id: 'speed', label: 'Скорость', hint: 'Паук и авторазгон BPM', icon: Zap },
   { id: 'chords', label: 'Аккорды', hint: 'Бой, перебор и связки', icon: Layers },
   { id: 'ear', label: 'Слух', hint: 'Угадай ноту на грифе', icon: Ear },
@@ -94,7 +98,15 @@ const TOOLS_SUBTABS: {
 ];
 
 function getSectionForTab(tab: TabId): SectionId {
-  if (tab === 'lessons' || tab === 'speed' || tab === 'chords' || tab === 'ear') return 'learn';
+  if (
+    tab === 'lessons' ||
+    tab === 'notes' ||
+    tab === 'speed' ||
+    tab === 'chords' ||
+    tab === 'ear'
+  ) {
+    return 'learn';
+  }
   if (tab === 'tuner' || tab === 'metronome' || tab === 'freeplay') return 'tools';
   if (tab === 'songs') return 'songs';
   if (tab === 'progress') return 'progress';
@@ -435,6 +447,17 @@ export function App() {
             onSessionSaved={() => void refreshData()}
             onNavigateTab={(t) => navigateToTab(t)}
             onBeforeStart={handleBeforeStartPractice}
+            onUpdateSettings={handleUpdateSettings}
+          />
+        )}
+
+        {activeTab === 'notes' && (
+          <NoteTrainerView
+            frame={audio.frame}
+            connected={audio.connected}
+            settings={settings}
+            onConnect={() => void audio.start()}
+            onSessionSaved={() => void refreshData()}
           />
         )}
 

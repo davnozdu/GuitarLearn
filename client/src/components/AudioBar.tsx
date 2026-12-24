@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Music2,
 } from 'lucide-react';
 import type {
   AmpTone,
@@ -219,6 +220,23 @@ export const AudioBar: React.FC<AudioBarProps> = ({
               )}
             </button>
           )}
+
+          {/* 1-Click Toggle: Overlay all note names directly on the guitar fretboard */}
+          <button
+            onClick={() =>
+              onUpdateSettings({ showFretboardNotes: !settings.showFretboardNotes })
+            }
+            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition cursor-pointer border ${
+              settings.showFretboardNotes
+                ? 'border-purple-400/50 bg-purple-500/20 text-purple-200'
+                : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+            }`}
+            title="Показать или скрыть карту расположения всех нот прямо на грифе гитары"
+          >
+            <Music2 className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Ноты на грифе</span>
+            <span className="xl:hidden">Ноты</span>
+          </button>
         </div>
 
         {/* Right: Live Note + Mini Oscilloscope + VU + Expandable Audio Input Drawer */}

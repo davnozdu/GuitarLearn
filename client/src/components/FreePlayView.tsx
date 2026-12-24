@@ -265,6 +265,7 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
         signalRms={frame.rms}
         leftHanded={settings.leftHanded}
         showNoteNames={settings.showNoteNames}
+        showAllNotes={settings.showFretboardNotes}
         scalePitchClasses={selectedScale.pitchClasses}
         scaleRoot={selectedScale.root}
         previewVolume={settings.referenceVolume}

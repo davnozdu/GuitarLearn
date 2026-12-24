@@ -33,6 +33,7 @@ import {
 import { SPEED_DRILLS } from '../data/curriculum';
 import { Fretboard } from './Fretboard';
 import { TabHighway } from './TabHighway';
+import { StaffHighway } from './StaffNotation';
 import { LeftHandGuide } from './LeftHandGuide';
 import { api } from '../api/client';
 
@@ -189,7 +190,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     return getRightHandHint(settings.guitarType, currentStep.string, stepIndex);
   }, [settings.guitarType, currentStep, stepIndex]);
 
-  // Metronome / Drum Groove loop tracking exact beat timestamp for rhythm drift analysis
+  // Start/Stop GrooveBackingPlayer ONLY when active toggles (seamless on-the-fly BPM & groove changes!)
   useEffect(() => {
     if (!active) {
       groovePlayerRef.current?.stop();
@@ -217,7 +218,16 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     return () => {
       groovePlayerRef.current?.stop();
     };
-  }, [active, bpm, groovePattern, settings.metronomeVolume]);
+  }, [active]);
+
+  // Live on-the-fly BPM / groove / volume updates without restarting rhythm!
+  useEffect(() => {
+    groovePlayerRef.current?.updateConfig({
+      bpm,
+      pattern: groovePattern,
+      volume: settings.metronomeVolume,
+    });
+  }, [bpm, groovePattern, settings.metronomeVolume]);
 
   const completeCycle = useCallback(async () => {
     const durationSec = Math.max(
@@ -493,6 +503,16 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
               </div>
             )}
 
+            {settings.showStaffNotation && (
+              <StaffHighway
+                steps={drill.steps}
+                stepIndex={stepIndex}
+                active={active}
+                isMatched={isMatchedNow}
+                semitoneOffset={preset.tuningOffset}
+              />
+            )}
+
             <TabHighway
               steps={drill.steps}
               stepIndex={stepIndex}
@@ -516,6 +536,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
               hitFlashKey={hitFlashKey}
               leftHanded={settings.leftHanded}
               showNoteNames={settings.showNoteNames}
+              showAllNotes={settings.showFretboardNotes}
               previewVolume={settings.referenceVolume}
               synthTimbre={preset.synthTimbre}
               semitoneOffset={preset.tuningOffset}
@@ -775,6 +796,17 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
           )}
         </div>
 
+        {/* Classical Staff Notation */}
+        {settings.showStaffNotation && (
+          <StaffHighway
+            steps={drill.steps}
+            stepIndex={stepIndex}
+            active={active}
+            isMatched={isMatchedNow}
+            semitoneOffset={preset.tuningOffset}
+          />
+        )}
+
         {/* Scrolling Tablature */}
         <TabHighway
           steps={drill.steps}
@@ -801,6 +833,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
           hitFlashKey={hitFlashKey}
           leftHanded={settings.leftHanded}
           showNoteNames={settings.showNoteNames}
+          showAllNotes={settings.showFretboardNotes}
           previewVolume={settings.referenceVolume}
           synthTimbre={preset.synthTimbre}
           semitoneOffset={preset.tuningOffset}

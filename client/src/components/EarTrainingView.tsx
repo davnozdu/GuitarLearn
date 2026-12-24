@@ -560,6 +560,7 @@ export const EarTrainingView: React.FC<EarTrainingViewProps> = ({
         hitFlashKey={hitFlashKey}
         leftHanded={settings.leftHanded}
         showNoteNames={settings.showNoteNames}
+        showAllNotes={settings.showFretboardNotes}
         previewVolume={settings.referenceVolume}
         synthTimbre={preset.synthTimbre}
         semitoneOffset={preset.tuningOffset}
