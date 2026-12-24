@@ -18,6 +18,7 @@ import {
   Send,
   AudioWaveform,
 } from 'lucide-react';
+import { localDateKey } from '../localDate';
 import type {
   AiAnalysisResponse,
   DiaryEntry,
@@ -31,6 +32,7 @@ import {
   type SpotifyBasicPitchResult,
 } from '../audio/basicPitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { getEffectiveTuning } from '../audio/effectiveTuning';
 import { api } from '../api/client';
 
 interface ProgressViewProps {
@@ -75,7 +77,7 @@ function downloadReminderIcs(timeHHMM: string, goalMinutes: number): void {
     'PRODID:-//GuitarLearn//Practice Reminder//RU',
     'BEGIN:VEVENT',
     `UID:guitarlearn-daily-${Date.now()}@local`,
-    `DTSTAMP:${y}${m}${d}T${hh}${mm}00`,
+    `DTSTAMP:${now.toISOString().replace(/[-:]|\.\d{3}/g, '')}`,
     `DTSTART:${y}${m}${d}T${hh}${mm}00`,
     `DURATION:PT${goalMinutes}M`,
     'RRULE:FREQ=DAILY',
@@ -130,8 +132,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     }));
     try {
       const preset = INSTRUMENT_PRESETS[settings.guitarType];
+      const tuning = getEffectiveTuning(settings);
       const data = await transcribeAudioWithSpotifyAI(rec.audioUrl, {
-        semitoneOffset: preset.tuningOffset + (settings.capoFret || 0),
+        semitoneOffset: tuning,
         maxNotes: 120,
         onProgress: (pct) => {
           setXrayByRecId((prev) => ({
@@ -171,9 +174,19 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     }
   };
 
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteAndRefresh = async (remove: () => Promise<unknown>) => {
+    setDeleteError(null);
+    try {
+      await remove();
+      onRefresh();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Не удалось удалить запись.');
+    }
+  };
+
   const handleDeleteRecording = async (id: string) => {
-    await api.deleteRecording(id);
-    onRefresh();
+    await deleteAndRefresh(() => api.deleteRecording(id));
   };
 
   const handleAddDiary = async (e: React.FormEvent) => {
@@ -195,8 +208,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   };
 
   const handleDeleteDiary = async (id: string) => {
-    await api.deleteDiaryEntry(id);
-    onRefresh();
+    await deleteAndRefresh(() => api.deleteDiaryEntry(id));
   };
 
   const handleRequestBrowserNotifications = async () => {
@@ -215,7 +227,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     }
   };
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = localDateKey();
   const todayMinutes =
     stats?.dailyMinutes.find((d) => d.date === todayIso)?.minutes ?? 0;
   const goalMinutes = settings.dailyGoalMinutes || 15;
@@ -236,7 +248,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     const arr: { date: string; minutes: number }[] = [];
     for (let i = 41; i >= 0; i--) {
       const dt = new Date(Date.now() - i * 86_400_000);
-      const key = dt.toISOString().slice(0, 10);
+      const key = localDateKey(dt);
       arr.push({ date: key, minutes: map.get(key) ?? 0 });
     }
     return arr;
@@ -270,6 +282,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {deleteError && (
+        <p className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          {deleteError}
+        </p>
+      )}
       {/* KPI cards + Daily Goal Ring */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {/* Daily Goal Ring Card */}

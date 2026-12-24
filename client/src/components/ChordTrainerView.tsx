@@ -27,6 +27,7 @@ import {
 } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { getEffectiveTuning } from '../audio/effectiveTuning';
 import { playFretNote, playMetronomeClick, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
 import { ChordBox } from './ChordBox';
@@ -52,6 +53,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
   onSessionSaved,
 }) => {
   const preset = INSTRUMENT_PRESETS[settings.guitarType];
+  const tuning = getEffectiveTuning(settings);
   const [mode, setMode] = useState<ChordMode>('strum');
   const [chordFilter, setChordFilter] = useState<'all' | 'open' | 'power'>(
     settings.guitarType === 'electric' ? 'power' : 'open'
@@ -81,8 +83,8 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
       chordFilter === 'all'
         ? CHORD_LIBRARY
         : CHORD_LIBRARY.filter((c) => (c.chordType ?? 'open') === chordFilter);
-    return base.map((c) => transposeChordDef(c, preset.tuningOffset));
-  }, [chordFilter, preset.tuningOffset]);
+    return base.map((c) => transposeChordDef(c, tuning));
+  }, [chordFilter, tuning]);
   const [progIndex, setProgIndex] = useState(0);
   const [progRunning, setProgRunning] = useState(false);
   const [progBpm, setProgBpm] = useState(CHORD_PROGRESSIONS[0].bpm);
@@ -96,6 +98,8 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
   const holdStartRef = useRef<number | null>(null);
   const cooldownUntilRef = useRef<number>(0);
   const progStartRef = useRef<number>(0);
+  const lastStrumRef = useRef<{ chordId: string; onsetId: number } | null>(null);
+  const scoreSumRef = useRef(0);
 
   const progression = useMemo(
     () => CHORD_PROGRESSIONS.find((p) => p.id === progId) ?? CHORD_PROGRESSIONS[0],
@@ -108,8 +112,8 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
         ? progression.chords[progIndex % progression.chords.length]
         : selectedChordId;
     const raw = CHORD_LIBRARY.find((c) => c.id === id) ?? CHORD_LIBRARY[0];
-    return transposeChordDef(raw, preset.tuningOffset);
-  }, [mode, progression, progIndex, selectedChordId, preset.tuningOffset]);
+    return transposeChordDef(raw, tuning);
+  }, [mode, progression, progIndex, selectedChordId, tuning]);
 
   useEffect(() => {
     setProgBpm(progression.bpm);
@@ -139,8 +143,8 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
 
   // Chromagram evaluation for active chord (transposed for Guitalele +5 when selected!)
   const chromaEval = useMemo(
-    () => analyzeChroma(frame.chroma, preset.tuningOffset),
-    [frame.chroma, preset.tuningOffset]
+    () => analyzeChroma(frame.chroma, tuning),
+    [frame.chroma, tuning]
   );
   const targetChordScore = useMemo(
     () => chromaEval.scoreForChord(activeChord),
@@ -174,9 +178,9 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
       frame.midi,
       activeArpeggioStep,
       12,
-      preset.tuningOffset
+      tuning
     );
-  }, [frame.midi, activeArpeggioStep, preset.tuningOffset]);
+  }, [frame.midi, activeArpeggioStep, tuning]);
 
   // Real-time detection loop for Strum, Progression, and Arpeggio modes
   useEffect(() => {
@@ -184,7 +188,11 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
     if (now < cooldownUntilRef.current) return;
 
     if (mode === 'strum' || (mode === 'progression' && progRunning)) {
-      if (isStrumMatched) {
+      // Один удар засчитывается один раз, даже если аккорд ещё звенит
+      const stillRinging =
+        lastStrumRef.current?.chordId === activeChord.id &&
+        lastStrumRef.current.onsetId === frame.onsetId;
+      if (isStrumMatched && !stillRinging) {
         if (holdStartRef.current === null) holdStartRef.current = now;
         const held = now - holdStartRef.current;
         const needed = mode === 'progression' ? 160 : 220;
@@ -195,8 +203,10 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
           setHitFlashKey((k) => k + 1);
           playSuccessPing(settings.referenceVolume * 0.5);
           cooldownUntilRef.current = now + 450;
+          lastStrumRef.current = { chordId: activeChord.id, onsetId: frame.onsetId };
 
           if (mode === 'progression') {
+            scoreSumRef.current += Math.min(1, targetChordScore.score);
             setChangesDone((c) => c + 1);
             setProgIndex((idx) => (idx + 1) % progression.chords.length);
           } else {
@@ -217,7 +227,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
         fretToMidi(
           activeArpeggioStep.string,
           activeArpeggioStep.fret,
-          preset.tuningOffset
+          tuning
         )
       );
       const cents = Math.abs(centsBetweenFrequencies(frame.frequency, targetFreq));
@@ -242,6 +252,8 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
     mode,
     progRunning,
     isStrumMatched,
+    activeChord.id,
+    targetChordScore.score,
     activeArpeggioStep,
     frame,
     playableSteps.length,
@@ -252,6 +264,11 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
     settings.referenceVolume,
   ]);
 
+  const chordLabel = (id: string) => {
+    const raw = CHORD_LIBRARY.find((c) => c.id === id);
+    return raw ? transposeChordDef(raw, tuning).name : id;
+  };
+
   const strumReferenceChord = () => {
     playableSteps.forEach((st, idx) => {
       window.setTimeout(() => {
@@ -260,7 +277,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
           st.fret,
           settings.referenceVolume * 0.75,
           preset.synthTimbre,
-          preset.tuningOffset
+          tuning
         );
       }, idx * 35);
     });
@@ -280,9 +297,9 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
           durationSec,
           totalNotes: changesDone,
           cleanHits: changesDone,
-          accuracy: 92,
-          avgClarity: 0.9,
-          avgCentsOff: 10,
+          accuracy: Math.round((scoreSumRef.current / changesDone) * 100),
+          avgClarity: Number((scoreSumRef.current / changesDone).toFixed(2)),
+          avgCentsOff: 0,
           problemNotes: [],
         });
         onSessionSaved();
@@ -435,7 +452,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
                       : 'border-slate-800 bg-slate-950 text-slate-400'
                   }`}
                 >
-                  {cName}
+                  {chordLabel(cName)}
                 </div>
               ))}
             </div>
@@ -465,6 +482,8 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
                   onClick={() => {
                     if (!connected) onConnect();
                     progStartRef.current = performance.now();
+                    scoreSumRef.current = 0;
+                    lastStrumRef.current = null;
                     setChangesDone(0);
                     setProgIndex(0);
                     setProgRunning(true);
@@ -495,7 +514,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
           frame={frame}
           connected={connected}
           settings={settings}
-          effectiveOffset={preset.tuningOffset + (settings.capoFret || 0)}
+          effectiveOffset={tuning}
           onConnect={onConnect}
         />
       )}
@@ -672,7 +691,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
         showAllNotes={settings.showFretboardNotes}
         previewVolume={settings.referenceVolume}
         synthTimbre={preset.synthTimbre}
-        semitoneOffset={preset.tuningOffset}
+        semitoneOffset={tuning}
       />
 
       {mode === 'arpeggio' && activeArpeggioStep && (

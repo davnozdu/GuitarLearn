@@ -1,7 +1,10 @@
-import type {
-  GuitarProParseResult,
-  GuitarProTrackSummary,
-  NoteStep,
+import {
+  TUNING_STRING_OFFSETS,
+  type GuitarProParseResult,
+  type GuitarProTrackSummary,
+  type NoteStep,
+  type StringNumber,
+  type UserSettings,
 } from '../../shared/types.js';
 
 // Standard 6-string guitar open MIDI pitches: string 1 (high E4=64) .. string 6 (low E2=40)
@@ -13,6 +16,29 @@ const OPEN_STRING_MIDI: Record<1 | 2 | 3 | 4 | 5 | 6, number> = {
   5: 45,
   6: 40,
 };
+
+export type StringShift = number | Record<StringNumber, number>;
+
+/** Реальный строй ученика: инструмент + каподастр + выбранный строй */
+export function stringShiftFromSettings(
+  settings: Pick<UserSettings, 'guitarType' | 'capoFret' | 'tuningPreset'>
+): Record<StringNumber, number> {
+  const base = (settings.guitarType === 'guitalele' ? 5 : 0) + (settings.capoFret || 0);
+  const per = TUNING_STRING_OFFSETS[settings.tuningPreset] ?? TUNING_STRING_OFFSETS.standard;
+  return {
+    1: base + per[1], 2: base + per[2], 3: base + per[3],
+    4: base + per[4], 5: base + per[5], 6: base + per[6],
+  };
+}
+
+function openMidi(s: StringNumber, shift: StringShift): number {
+  return OPEN_STRING_MIDI[s] + (typeof shift === 'number' ? shift : shift[s]);
+}
+
+/** Длительность до следующей ноты -> доли, которые понимает тренажёр */
+export function quantizeBeats(rawBeats: number): number {
+  return rawBeats <= 0.65 ? 0.5 : rawBeats <= 1.4 ? 1 : rawBeats <= 2.4 ? 2 : 3;
+}
 
 interface RawMidiNote {
   midi: number;
@@ -28,13 +54,13 @@ interface CandidatePos {
 
 function getGuitarCandidates(
   midi: number,
-  semitoneOffset = 0,
+  shift: StringShift = 0,
   maxFret = 15
 ): CandidatePos[] {
   const out: CandidatePos[] = [];
   const strings: (1 | 2 | 3 | 4 | 5 | 6)[] = [1, 2, 3, 4, 5, 6];
   for (const s of strings) {
-    const fret = midi - (OPEN_STRING_MIDI[s] + semitoneOffset);
+    const fret = midi - openMidi(s, shift);
     if (fret >= 0 && fret <= maxFret) {
       // Beginner-friendly cost: strongly favor open strings (0) and 1st position (1..4)
       const positionCost =
@@ -51,27 +77,27 @@ function getGuitarCandidates(
  */
 function autoOctaveShiftForGuitar(
   midis: number[],
-  semitoneOffset = 0
+  shift: StringShift = 0
 ): number[] {
   if (midis.length === 0) return midis;
-  const minGuitar = 40 + semitoneOffset;
-  const maxGuitar = 76 + semitoneOffset; // up to fret 12 on 1st string
-  const idealCenter = 56 + semitoneOffset; // around 3rd-2nd string, 1st position
+  const minGuitar = openMidi(6, shift);
+  const maxGuitar = openMidi(1, shift) + 12; // up to fret 12 on 1st string
+  const idealCenter = openMidi(3, shift) + 1; // around 3rd-2nd string, 1st position
 
   let bestShift = 0;
   let bestScore = Infinity;
 
-  for (const shift of [-24, -12, 0, 12, 24]) {
+  for (const octaveShift of [-24, -12, 0, 12, 24]) {
     let score = 0;
     for (const m of midis) {
-      const shifted = m + shift;
+      const shifted = m + octaveShift;
       if (shifted < minGuitar) score += 20 + (minGuitar - shifted) * 2;
       else if (shifted > maxGuitar) score += 20 + (shifted - maxGuitar) * 2;
       else score += Math.abs(shifted - idealCenter) * 0.35;
     }
     if (score < bestScore) {
       bestScore = score;
-      bestShift = shift;
+      bestShift = octaveShift;
     }
   }
 
@@ -99,21 +125,21 @@ function guessFingerForFret(fret: number, handAnchor: number): 0 | 1 | 2 | 3 | 4
  */
 export function midiSequenceToGuitarSteps(
   notes: { midi: number; beats?: number }[],
-  semitoneOffset = 0
+  shift: StringShift = 0
 ): NoteStep[] {
   if (notes.length === 0) return [];
 
   const shiftedMidis = autoOctaveShiftForGuitar(
     notes.map((n) => n.midi),
-    semitoneOffset
+    shift
   );
 
   // Build candidate positions per step
   const layers: CandidatePos[][] = shiftedMidis.map((m) => {
-    const cands = getGuitarCandidates(m, semitoneOffset, 15);
+    const cands = getGuitarCandidates(m, shift, 15);
     if (cands.length > 0) return cands;
     // Fallback clamp to nearest playable string
-    return [{ string: 1, fret: Math.max(0, Math.min(15, m - (64 + semitoneOffset))), cost: 10 }];
+    return [{ string: 1, fret: Math.max(0, Math.min(15, m - openMidi(1, shift))), cost: 10 }];
   });
 
   // DP forward pass
@@ -213,6 +239,22 @@ function readUint32BE(bytes: Uint8Array, offset: number): number {
   );
 }
 
+/** Одноголосная мелодия: из одновременно звучащих нот берём верхнюю */
+function toMelody(rawNotes: RawMidiNote[], ticksPerBeat: number): { midi: number; beats: number }[] {
+  rawNotes.sort((a, b) => a.startTick - b.startTick || b.midi - a.midi);
+  const tolerance = Math.max(1, Math.floor(ticksPerBeat * 0.12));
+  const groups: RawMidiNote[] = [];
+  for (const n of rawNotes) {
+    const last = groups[groups.length - 1];
+    if (!last || n.startTick - last.startTick > tolerance) groups.push({ ...n });
+    else if (n.midi > last.midi) last.midi = n.midi;
+  }
+  return groups.slice(0, 160).map((n, i) => {
+    const nextTick = groups[i + 1]?.startTick ?? n.startTick + n.durationTicks;
+    return { midi: n.midi, beats: quantizeBeats((nextTick - n.startTick) / ticksPerBeat) };
+  });
+}
+
 /**
  * Parses a Standard MIDI File (.mid / .midi) into selectable guitar tracks
  * with ergonomic tablature fingering.
@@ -220,7 +262,7 @@ function readUint32BE(bytes: Uint8Array, offset: number): number {
 export function parseMidiBytes(
   bytes: Uint8Array,
   filename = 'song.mid',
-  semitoneOffset = 0
+  shift: StringShift = 0
 ): GuitarProParseResult {
   if (
     bytes.length < 14 ||
@@ -243,15 +285,22 @@ export function parseMidiBytes(
 
   const tracks: GuitarProTrackSummary[] = [];
 
-  for (let t = 0; t < trackCount && offset + 8 <= bytes.length; t++) {
+  let tempoTick = Infinity;
+
+  let t = 0;
+  while (t < trackCount && offset + 8 <= bytes.length) {
     if (
       bytes[offset] !== 0x4d || // M
       bytes[offset + 1] !== 0x54 || // T
       bytes[offset + 2] !== 0x72 || // r
       bytes[offset + 3] !== 0x6b    // k
     ) {
-      break;
+      // Стандарт MIDI требует пропускать незнакомые блоки
+      offset += 8 + readUint32BE(bytes, offset + 4);
+      continue;
     }
+    const isFirstTrack = t === 0;
+    t += 1;
     const chunkLen = readUint32BE(bytes, offset + 4);
     const trackEnd = Math.min(bytes.length, offset + 8 + chunkLen);
     let p = offset + 8;
@@ -259,9 +308,14 @@ export function parseMidiBytes(
     let absTick = 0;
     let runningStatus = 0;
     let trackName = '';
-    let isPercussion = false;
     const activeNotes = new Map<string, { startTick: number; midi: number }>();
-    const rawNotes: RawMidiNote[] = [];
+    // В Format 0 все инструменты лежат в одной дорожке и различаются только каналом
+    const notesByChannel = new Map<number, RawMidiNote[]>();
+    const addNote = (channel: number, note: RawMidiNote) => {
+      const list = notesByChannel.get(channel);
+      if (list) list.push(note);
+      else notesByChannel.set(channel, [note]);
+    };
 
     while (p < trackEnd) {
       const vl = readVarLen(bytes, p);
@@ -288,13 +342,15 @@ export function parseMidiBytes(
         if (metaType === 0x03) {
           // Track name
           trackName = Buffer.from(bytes.slice(p, dataEnd)).toString('utf8').trim();
-          if (t === 0 && trackName && globalTitle === filename.replace(/\.(mid|midi)$/i, '')) {
+          if (isFirstTrack && trackName && globalTitle === filename.replace(/\.(mid|midi)$/i, '')) {
             globalTitle = trackName;
           }
         } else if (metaType === 0x51 && dataEnd - p === 3) {
           // Set Tempo (microseconds per quarter note)
           const usPerBeat = (bytes[p] << 16) | (bytes[p + 1] << 8) | bytes[p + 2];
-          if (usPerBeat > 0) {
+          // Темп берём с начала песни, а не последнее замедление в конце
+          if (usPerBeat > 0 && absTick < tempoTick) {
+            tempoTick = absTick;
             bpm = Math.max(40, Math.min(200, Math.round(60_000_000 / usPerBeat)));
           }
         }
@@ -316,17 +372,14 @@ export function parseMidiBytes(
         // Note On
         const note = bytes[p++] ?? 0;
         const velocity = bytes[p++] ?? 0;
-        if (channel === 9) {
-          isPercussion = true;
-          continue;
-        }
+        if (channel === 9) continue; // ударные
         const key = `${channel}:${note}`;
         if (velocity > 0) {
           activeNotes.set(key, { startTick: absTick, midi: note });
         } else {
           const started = activeNotes.get(key);
           if (started) {
-            rawNotes.push({
+            addNote(channel, {
               midi: started.midi,
               startTick: started.startTick,
               durationTicks: Math.max(1, absTick - started.startTick),
@@ -341,7 +394,7 @@ export function parseMidiBytes(
         const key = `${channel}:${note}`;
         const started = activeNotes.get(key);
         if (started) {
-          rawNotes.push({
+          addNote(channel, {
             midi: started.midi,
             startTick: started.startTick,
             durationTicks: Math.max(1, absTick - started.startTick),
@@ -356,8 +409,8 @@ export function parseMidiBytes(
     }
 
     // Close any lingering Note-On events
-    for (const started of activeNotes.values()) {
-      rawNotes.push({
+    for (const [key, started] of activeNotes) {
+      addNote(Number(key.split(':')[0]), {
         midi: started.midi,
         startTick: started.startTick,
         durationTicks: ticksPerBeat,
@@ -366,43 +419,22 @@ export function parseMidiBytes(
 
     offset = trackEnd;
 
-    if (isPercussion || rawNotes.length === 0) continue;
+    for (const [channel, rawNotes] of [...notesByChannel].sort((x, y) => x[0] - y[0])) {
+      const mono = toMelody(rawNotes, ticksPerBeat);
+      const steps = midiSequenceToGuitarSteps(mono, shift);
+      const maxTick = rawNotes[rawNotes.length - 1].startTick;
+      const channelSuffix = notesByChannel.size > 1 ? ` (канал ${channel + 1})` : '';
 
-    // Sort by start time and collapse simultaneous chords to the top melodic note
-    rawNotes.sort((a, b) => a.startTick - b.startTick || b.midi - a.midi);
-    const mono: { midi: number; beats: number }[] = [];
-    const chordTolerance = Math.max(1, Math.floor(ticksPerBeat * 0.12));
-
-    for (let i = 0; i < rawNotes.length; i++) {
-      const n = rawNotes[i];
-      if (
-        mono.length > 0 &&
-        Math.abs(n.startTick - rawNotes[i - 1].startTick) <= chordTolerance
-      ) {
-        continue; // keep highest note of simultaneous chord for single-line melody
-      }
-      const nextTick =
-        i + 1 < rawNotes.length ? rawNotes[i + 1].startTick : n.startTick + n.durationTicks;
-      const gapTicks = Math.max(ticksPerBeat * 0.25, nextTick - n.startTick);
-      const rawBeats = gapTicks / ticksPerBeat;
-      const quantizedBeats =
-        rawBeats <= 0.65 ? 0.5 : rawBeats <= 1.4 ? 1 : rawBeats <= 2.4 ? 2 : 3;
-      mono.push({ midi: n.midi, beats: quantizedBeats });
-      if (mono.length >= 160) break;
+      tracks.push({
+        index: tracks.length,
+        name: trackName ? `${trackName}${channelSuffix}` : `Дорожка ${tracks.length + 1}`,
+        isPercussion: false,
+        stringCount: 6,
+        noteCount: steps.length,
+        barCount: Math.max(1, Math.ceil((maxTick + 1) / (ticksPerBeat * 4))),
+        steps,
+      });
     }
-
-    const steps = midiSequenceToGuitarSteps(mono, semitoneOffset);
-    const maxTick = rawNotes[rawNotes.length - 1]?.startTick ?? 0;
-
-    tracks.push({
-      index: tracks.length,
-      name: trackName || `Дорожка ${tracks.length + 1}`,
-      isPercussion: false,
-      stringCount: 6,
-      noteCount: steps.length,
-      barCount: Math.max(1, Math.ceil(maxTick / (ticksPerBeat * 4))),
-      steps,
-    });
   }
 
   return {
@@ -415,15 +447,11 @@ export function parseMidiBytes(
 
 // ---- Text Notes (Russian & Latin) -> Guitar Tablature Converter ----
 
-const RU_NOTE_TOKENS: [RegExp, number][] = [
-  [/^(до|do)(#|♯|диез)?(\d)?$/i, 0],
-  [/^(ре|re)(#|♯|диез)?(\d)?$/i, 2],
-  [/^(ми|mi)(#|♯|диез)?(\d)?$/i, 4],
-  [/^(фа|fa)(#|♯|диез)?(\d)?$/i, 5],
-  [/^(соль|sol)(#|♯|диез)?(\d)?$/i, 7],
-  [/^(ля|la)(#|♯|диез)?(\d)?$/i, 9],
-  [/^(си|si|ti)(#|♯|диез)?(\d)?$/i, 11],
-];
+const RU_NOTE_PC: Record<string, number> = {
+  до: 0, do: 0, ре: 2, re: 2, ми: 4, mi: 4, фа: 5, fa: 5,
+  соль: 7, sol: 7, ля: 9, la: 9, си: 11, si: 11, ti: 11,
+};
+const RU_NOTE_RX = new RegExp(`^(${Object.keys(RU_NOTE_PC).join('|')})([#b])?(\\d)?$`, 'i');
 
 const LATIN_PC: Record<string, number> = {
   C: 0,
@@ -442,12 +470,16 @@ const LATIN_PC: Record<string, number> = {
  */
 export function parseTextNotesToTab(
   rawText: string,
-  semitoneOffset = 0
+  shift: StringShift = 0
 ): {
   steps: NoteStep[];
   parsedNotes: string[];
 } {
   const tokens = rawText
+    .replace(/♯/g, '#')
+    .replace(/♭/g, 'b')
+    .replace(/[\s-]*бемоль/gi, 'b')
+    .replace(/[\s-]*диез/gi, '#')
     .replace(/[,;|/\n\r\t]+/g, ' ')
     .trim()
     .split(/\s+/)
@@ -474,33 +506,25 @@ export function parseTextNotesToTab(
       else if (latMatch[2] === 'b' || latMatch[2] === '♭') pc -= 1;
       if (latMatch[3]) explicitOctave = Number(latMatch[3]);
     } else {
-      // 2) Try Russian solfege pattern: До, До#, Фа♯, Соль3, Ля-бемоль
-      const cleaned = tokenPart.replace(/бемоль|b|♭/i, (m) => (m ? 'b' : ''));
-      const isFlat = /b$/.test(cleaned);
-      const base = isFlat ? cleaned.slice(0, -1) : cleaned;
-
-      for (const [rx, basePc] of RU_NOTE_TOKENS) {
-        const m = base.match(rx);
-        if (m) {
-          pc = basePc + (m[2] ? 1 : 0) - (isFlat ? 1 : 0);
-          if (m[3]) explicitOctave = Number(m[3]);
-          break;
-        }
+      // 2) Русские названия: До, Фа#, Соль3, Ля-бемоль, Сиb3
+      const m = tokenPart.match(RU_NOTE_RX);
+      if (m) {
+        pc = RU_NOTE_PC[m[1].toLowerCase()] + (m[2] === '#' ? 1 : m[2] ? -1 : 0);
+        if (m[3]) explicitOctave = Number(m[3]);
       }
     }
 
     if (pc === null) continue;
-    const normPc = ((pc % 12) + 12) % 12;
     const oct = explicitOctave !== null ? Math.max(2, Math.min(6, explicitOctave)) : lastOctave;
     lastOctave = oct;
 
-    const midi = (oct + 1) * 12 + normPc;
+    const midi = (oct + 1) * 12 + pc; // Cb4 = B3, B#3 = C4: без приведения к 0..11
     midis.push({ midi, beats });
     parsedNotes.push(tokenPart);
     if (midis.length >= 160) break;
   }
 
-  const steps = midiSequenceToGuitarSteps(midis, semitoneOffset);
+  const steps = midiSequenceToGuitarSteps(midis, shift);
   return { steps, parsedNotes };
 }
 
@@ -523,10 +547,10 @@ function encodeVarLen(value: number): number[] {
  */
 export function exportStepsToMidiBuffer(
   steps: NoteStep[],
-  opts: { title?: string; bpm?: number; semitoneOffset?: number } = {}
+  opts: { title?: string; bpm?: number; semitoneOffset?: StringShift } = {}
 ): Buffer {
   const bpm = Math.max(30, Math.min(240, Math.round(opts.bpm ?? 90)));
-  const semitoneOffset = opts.semitoneOffset ?? 0;
+  const shift = opts.semitoneOffset ?? 0;
   const ticksPerBeat = 480;
   const usPerBeat = Math.round(60_000_000 / bpm);
 
@@ -552,8 +576,8 @@ export function exportStepsToMidiBuffer(
   trackEvents.push(0x00, 0xc0, 24);
 
   for (const st of steps) {
-    const baseMidi = OPEN_STRING_MIDI[st.string] ?? 40;
-    const midi = Math.max(24, Math.min(108, baseMidi + semitoneOffset + st.fret));
+    const baseMidi = openMidi(st.string in OPEN_STRING_MIDI ? st.string : 6, shift);
+    const midi = Math.max(24, Math.min(108, baseMidi + st.fret));
     const durTicks = Math.max(60, Math.round((st.beats ?? 1) * ticksPerBeat));
     const holdTicks = Math.max(40, Math.round(durTicks * 0.92));
     const gapTicks = Math.max(0, durTicks - holdTicks);

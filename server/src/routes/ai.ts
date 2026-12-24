@@ -103,6 +103,14 @@ async function fetchAvailableModels(
   }
 }
 
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+
 type ChatMessageContent =
   | string
   | (
@@ -223,7 +231,7 @@ export async function registerAiRoutes(
       ...(body.model !== undefined ? { model: body.model.trim() } : {}),
       ...(body.apiKey !== undefined ? { apiKey: body.apiKey.trim() } : {}),
       ...(body.temperature !== undefined
-        ? { temperature: Math.max(0, Math.min(1.2, Number(body.temperature) || 0.5)) }
+        ? { temperature: Math.max(0, Math.min(1.2, Number.isFinite(Number(body.temperature)) ? Number(body.temperature) : 0.5)) }
         : {}),
     });
     return toPublicAiConfig(saved);
@@ -235,7 +243,9 @@ export async function registerAiRoutes(
     async (req, reply) => {
       const saved = db.getAiConfig();
       const baseUrl = req.body?.baseUrl?.trim() || saved.baseUrl;
-      const apiKey = req.body?.apiKey?.trim() || saved.apiKey;
+      // Сохранённый ключ отправляем только тому сервису, для которого его ввели
+      const apiKey =
+        req.body?.apiKey?.trim() || (sameOrigin(baseUrl, saved.baseUrl) ? saved.apiKey : '');
       try {
         const models = await fetchAvailableModels(baseUrl, apiKey);
         return { models };
@@ -516,7 +526,7 @@ export async function registerAiRoutes(
       imageDataUrl?: string;
       metricsSummary?: string;
     };
-  }>('/api/ai/analyze-posture', async (req, reply) => {
+  }>('/api/ai/analyze-posture', { bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
     const cfg = db.getAiConfig();
     if (!cfg.enabled) {
       return reply.code(400).send({

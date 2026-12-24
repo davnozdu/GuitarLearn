@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Volume2,
@@ -11,10 +11,11 @@ import {
 import type { TuningPresetId } from '../../../shared/types';
 import {
   getStringsForOffset,
-  centsBetweenFrequencies,
   type GuitarStringDef,
 } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
+import { describeTunerReading, useTunerReading } from '../audio/useTunerReading';
+import { TunerAdviceBox } from './TunerView';
 import type { SynthTimbre } from '../audio/instrumentPresets';
 import { playGuitarNote, playSuccessPing } from '../audio/synth';
 
@@ -27,6 +28,7 @@ interface PrePracticeTunerModalProps {
   semitoneOffset?: number;
   tuningPreset?: TuningPresetId;
   tuningLabel?: string;
+  capoFret?: number;
   onConnect: () => void;
   onComplete: () => void;
   onSkip: () => void;
@@ -42,6 +44,7 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
   semitoneOffset = 0,
   tuningPreset = 'standard',
   tuningLabel = 'E–A–D–G–B–e (стандарт)',
+  capoFret = 0,
   onConnect,
   onComplete,
   onSkip,
@@ -58,83 +61,36 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
 
   const [currentIdx, setCurrentIdx] = useState(0);
   const [tunedStrings, setTunedStrings] = useState<number[]>([]);
-  const [holdProgress, setHoldProgress] = useState(0);
-
-  const holdStartRef = useRef<number | null>(null);
-  const cooldownUntilRef = useRef<number>(0);
 
   useEffect(() => {
     if (open) {
       setCurrentIdx(0);
       setTunedStrings([]);
-      setHoldProgress(0);
-      holdStartRef.current = null;
-      cooldownUntilRef.current = 0;
     }
-  }, [open, semitoneOffset]);
+  }, [open, strings]);
 
   const targetString = tuningOrder[currentIdx] ?? tuningOrder[0];
   const allTuned = tunedStrings.length === tuningOrder.length;
 
-  const centsOff = useMemo(() => {
-    if (!frame.frequency || !targetString) return null;
-    return Math.round(
-      centsBetweenFrequencies(frame.frequency, targetString.frequency)
-    );
-  }, [frame.frequency, targetString]);
-
-  const isInTuneNow =
-    open &&
-    connected &&
-    !allTuned &&
-    centsOff !== null &&
-    Math.abs(centsOff) <= 7 &&
-    frame.clarity >= 0.72;
+  const reading = useTunerReading(frame, strings, targetString.stringNumber);
+  const instruction = describeTunerReading(reading, connected);
+  const centsOff = reading.advice === 'wrong-string' ? null : reading.cents;
+  const isInTuneNow = reading.advice === 'ok';
+  const justConfirmed = open && connected && !allTuned && reading.confirmed;
 
   useEffect(() => {
-    if (!open || !connected || allTuned) return;
-    const now = frame.timestamp || performance.now();
-    if (now < cooldownUntilRef.current) return;
-
-    if (isInTuneNow) {
-      if (holdStartRef.current === null) holdStartRef.current = now;
-      const heldMs = now - holdStartRef.current;
-      const neededMs = 420;
-      setHoldProgress(Math.min(1, heldMs / neededMs));
-
-      if (heldMs >= neededMs) {
-        holdStartRef.current = null;
-        setHoldProgress(0);
-        cooldownUntilRef.current = now + 500;
-        playSuccessPing(referenceVolume * 0.7);
-
-        const sNum = targetString.stringNumber;
-        setTunedStrings((prev) => {
-          const next = prev.includes(sNum) ? prev : [...prev, sNum];
-          // Advance to next untuned string automatically
-          const nextUntunedIdx = tuningOrder.findIndex(
-            (s) => !next.includes(s.stringNumber)
-          );
-          if (nextUntunedIdx !== -1) {
-            setCurrentIdx(nextUntunedIdx);
-          }
-          return next;
-        });
-      }
-    } else {
-      holdStartRef.current = null;
-      setHoldProgress(0);
-    }
-  }, [
-    open,
-    connected,
-    allTuned,
-    isInTuneNow,
-    frame.timestamp,
-    targetString.stringNumber,
-    referenceVolume,
-    tuningOrder,
-  ]);
+    if (!justConfirmed) return;
+    playSuccessPing(referenceVolume * 0.7);
+    const sNum = targetString.stringNumber;
+    // Короткая пауза, чтобы увидеть зелёный результат до перехода к следующей струне
+    const timer = window.setTimeout(() => {
+      const next = tunedStrings.includes(sNum) ? tunedStrings : [...tunedStrings, sNum];
+      setTunedStrings(next);
+      const nextIdx = tuningOrder.findIndex((s) => !next.includes(s.stringNumber));
+      if (nextIdx !== -1) setCurrentIdx(nextIdx);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [justConfirmed, targetString.stringNumber, tunedStrings, tuningOrder, referenceVolume]);
 
   if (!open) return null;
 
@@ -173,6 +129,13 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {capoFret > 0 && !allTuned && (
+          <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            Наденьте каподастр на {capoFret}-й лад перед настройкой: он включён в настройках, и без
+            него струны придётся перетянуть.
+          </p>
+        )}
 
         {/* 6-String Progress Bar */}
         <div className="grid grid-cols-6 gap-1.5">
@@ -372,7 +335,9 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
                     </div>
                     <div className="text-xs text-slate-400">
                       Цель: {targetString.frequency.toFixed(1)} Гц
-                      {frame.frequency ? ` • Сейчас: ${frame.frequency.toFixed(1)} Гц` : ''}
+                      {reading.displayCents !== null && centsOff !== null
+                        ? ` • Отклонение: ${reading.displayCents > 0 ? '+' : ''}${reading.displayCents} центов`
+                        : ''}
                     </div>
                   </div>
                   <button
@@ -438,7 +403,8 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
                         }
                         stroke="#ffffff"
                         strokeWidth="2.2"
-                        style={{ transition: 'cx 75ms ease-out' }}
+                        opacity={reading.live ? 1 : 0.5}
+                        style={{ transition: 'cx 180ms ease-out, opacity 300ms' }}
                       />
                     )}
 
@@ -454,40 +420,17 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
                   </svg>
 
                   {/* Hold-in-tune confirmation bar */}
-                  {holdProgress > 0.02 && (
+                  {reading.holdProgress > 0.02 && (
                     <div className="mt-1 h-2 w-full rounded-full bg-slate-800 overflow-hidden">
                       <div
                         className="h-full bg-emerald-400 transition-all duration-75"
-                        style={{ width: `${Math.round(holdProgress * 100)}%` }}
+                        style={{ width: `${Math.round(reading.holdProgress * 100)}%` }}
                       />
                     </div>
                   )}
                 </div>
 
-                {/* Big plain-Russian instruction */}
-                <div
-                  className={`rounded-xl border px-3.5 py-2.5 text-sm font-bold text-center ${
-                    centsOff === null
-                      ? 'border-slate-800 bg-slate-900 text-slate-300'
-                      : isInTuneNow
-                        ? 'border-emerald-500/40 bg-emerald-500/20 text-emerald-200'
-                        : centsOff < 0
-                          ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-                          : 'border-rose-500/40 bg-rose-500/15 text-rose-200'
-                  }`}
-                >
-                  {centsOff === null
-                    ? `Дёрните открытую ${targetString.stringNumber}-ю струну (${targetString.name})`
-                    : isInTuneNow
-                      ? '✓ Точно! Удерживайте секунду...'
-                      : centsOff < -100
-                        ? 'Струна сильно ниже — аккуратно подтягивайте колок ↑'
-                        : centsOff < 0
-                          ? `Ниже на ${Math.abs(centsOff)}c — чуть подтяните колок ↑`
-                          : centsOff > 100
-                            ? 'Струна сильно перетянута — ослабьте колок ↓'
-                            : `Выше на +${centsOff}c — чуть ослабьте колок ↓`}
-                </div>
+                <TunerAdviceBox instruction={instruction} live={reading.live} />
               </>
             )}
           </div>

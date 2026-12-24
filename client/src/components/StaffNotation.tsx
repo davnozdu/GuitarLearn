@@ -4,6 +4,7 @@ import {
   FINGER_INFO,
   fretToMidi,
   midiToNoteInfo,
+  type TuningOffset,
 } from '../audio/musicTheory';
 
 /**
@@ -71,7 +72,7 @@ export interface StaffHighwayProps {
   stepIndex: number;
   active?: boolean;
   isMatched?: boolean;
-  semitoneOffset?: number;
+  semitoneOffset?: TuningOffset;
   hintOpacity?: number;
   hideHints?: boolean;
   onSelectStep?: (idx: number) => void;

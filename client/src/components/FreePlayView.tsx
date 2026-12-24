@@ -14,6 +14,7 @@ import { pickBestPositionForMidi } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { SCALE_OVERLAYS } from '../data/curriculum';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { getEffectiveTuning } from '../audio/effectiveTuning';
 import { GrooveBackingPlayer } from '../audio/drumGrooves';
 import { LooperPlayer } from '../audio/looperEngine';
 import { Fretboard } from './Fretboard';
@@ -64,7 +65,25 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
     };
   }, []);
 
+  const [recordError, setRecordError] = useState<string | null>(null);
+  const loopRecordingRef = useRef(false);
+  const loopRunRef = useRef(0);
+  const stopRecordingRef = useRef(onStopRecording);
+  stopRecordingRef.current = onStopRecording;
+  const isRecordingRef = useRef(isRecording);
+  isRecordingRef.current = isRecording;
+
+  // Уход с экрана посреди записи не должен оставлять её включённой
+  useEffect(
+    () => () => {
+      loopRunRef.current += 1;
+      if (isRecordingRef.current || loopRecordingRef.current) void stopRecordingRef.current();
+    },
+    []
+  );
+
   const clearLoopTimers = () => {
+    loopRunRef.current += 1;
     loopTimersRef.current.forEach((t) => window.clearTimeout(t));
     loopTimersRef.current = [];
   };
@@ -74,7 +93,13 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
       onConnect();
       return;
     }
+    if (isRecording) {
+      setRecordError('Сначала остановите запись дубля: лупер использует тот же рекордер.');
+      return;
+    }
+    setRecordError(null);
     clearLoopTimers();
+    const run = loopRunRef.current;
     looperRef.current?.stop();
     loopGrooveRef.current?.stop();
 
@@ -105,6 +130,7 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
         setLoopState('recording');
         try {
           onStartRecording();
+          loopRecordingRef.current = true;
         } catch {
           setLoopState('idle');
           loopGrooveRef.current?.stop();
@@ -115,13 +141,16 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
         loopTimersRef.current.push(
           window.setTimeout(async () => {
             loopGrooveRef.current?.stop();
-            const rec = await onStopRecording();
+            loopRecordingRef.current = false;
+            const rec = await stopRecordingRef.current();
+            if (run !== loopRunRef.current) return;
             if (rec && looperRef.current) {
               try {
                 const dur = await looperRef.current.loadFromBlob(
                   rec.blob,
                   totalRecordMs / 1000
                 );
+                if (run !== loopRunRef.current) return;
                 looperRef.current.setVolume(loopVolume);
                 looperRef.current.play();
                 setLoopDurationSec(dur);
@@ -152,6 +181,10 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
 
   const handleClearLoop = () => {
     clearLoopTimers();
+    if (loopRecordingRef.current) {
+      loopRecordingRef.current = false;
+      void stopRecordingRef.current();
+    }
     loopGrooveRef.current?.stop();
     looperRef.current?.clear();
     setLoopDurationSec(0);
@@ -164,6 +197,7 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
   );
 
   const preset = INSTRUMENT_PRESETS[settings.guitarType];
+  const tuning = getEffectiveTuning(settings);
 
   const detectedPosition = useMemo(() => {
     if (frame.midi === null) return null;
@@ -171,9 +205,9 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
       frame.midi,
       null,
       preset.fretCount,
-      preset.tuningOffset
+      tuning
     );
-  }, [frame.midi, preset.fretCount, preset.tuningOffset]);
+  }, [frame.midi, preset.fretCount, tuning]);
 
   const wavePoints = useMemo(() => {
     const samples = frame.waveform;
@@ -191,6 +225,11 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
 
   const handleToggleRecord = async () => {
     setSavedNotice(null);
+    setRecordError(null);
+    if (loopState === 'countin' || loopState === 'recording') {
+      setRecordError('Лупер сейчас записывает петлю. Дождитесь конца или очистите её.');
+      return;
+    }
     if (!connected) {
       onConnect();
       return;
@@ -201,7 +240,8 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
     } else {
       const rec = await onStopRecording();
       if (rec) {
-        await api.uploadRecording({
+        try {
+          await api.uploadRecording({
           blob: rec.blob,
           lessonId: 'freeplay',
           lessonTitle: noteTitle.trim() || `Свободная игра (${selectedScale.name})`,
@@ -209,6 +249,10 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
           bpm: settings.defaultBpm,
           notes: noteTitle.trim(),
         });
+        } catch (err) {
+          setRecordError(err instanceof Error ? err.message : 'Не удалось сохранить запись.');
+          return;
+        }
         setNoteTitle('');
         setSavedNotice('Запись сохранена на сервере! Послушать можно во вкладке «Прогресс».');
         onRecordingSaved();
@@ -269,6 +313,12 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
           </button>
         </div>
       </div>
+
+      {recordError && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          {recordError}
+        </div>
+      )}
 
       {savedNotice && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
@@ -512,7 +562,7 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
         scaleRoot={selectedScale.root}
         previewVolume={settings.referenceVolume}
         synthTimbre={preset.synthTimbre}
-        semitoneOffset={preset.tuningOffset}
+        semitoneOffset={tuning}
       />
     </div>
   );

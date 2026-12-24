@@ -53,6 +53,8 @@ export class PrecisionMetronome {
   private ctx: AudioContext | null = null;
   private timerId: number | null = null;
   private running = false;
+  /** Отличает текущий запуск от прошлого: тики, запланированные до «Стоп», не доходят */
+  private runId = 0;
 
   private nextNoteTime = 0;
   private currentBar = 0;
@@ -95,6 +97,7 @@ export class PrecisionMetronome {
     }
 
     this.running = true;
+    this.runId += 1;
     this.currentBar = 0;
     this.currentBeat = 0;
     this.currentSub = 0;
@@ -175,8 +178,9 @@ export class PrecisionMetronome {
       this.lastMainBeatMs = scheduledPerfMs;
     }
 
+    const runId = this.runId;
     window.setTimeout(() => {
-      if (!this.running) return;
+      if (!this.running || runId !== this.runId) return;
       this.onTick({
         barIndex: barIdx,
         beatIndex: beatIdx,

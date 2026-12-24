@@ -19,7 +19,8 @@ export async function registerSessionRoutes(
     return reply.code(201).send(created);
   });
 
-  app.get('/api/stats', async () => {
-    return db.getProgressStats();
+  app.get<{ Querystring: { tz?: string } }>('/api/stats', async (req) => {
+    const tz = Number(req.query.tz);
+    return db.getProgressStats(Number.isFinite(tz) && Math.abs(tz) <= 14 * 60 ? tz : 0);
   });
 }

@@ -103,7 +103,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setAiModels(res.models);
       setAiCfg((prev) => {
         if (!prev) return prev;
-        if (res.models.length > 0 && !res.models.includes(prev.model)) {
+        // Уже выбранную модель не подменяем: её может не быть в списке, но она работает
+        if (res.models.length > 0 && !prev.model.trim()) {
           return { ...prev, model: res.models[0] };
         }
         return prev;
@@ -313,7 +314,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1.5">
             <div className="text-xs font-semibold text-slate-300">
-              Альтернативный строй (для тюнера)
+              Строй гитары (тюнер, уроки и игры)
             </div>
             <select
               value={settings.tuningPreset || 'standard'}

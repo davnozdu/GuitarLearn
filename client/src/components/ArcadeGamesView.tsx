@@ -25,6 +25,7 @@ import {
 } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { getEffectiveTuning } from '../audio/effectiveTuning';
 import { playFretNote, playSuccessPing } from '../audio/synth';
 import { ChordBox } from './ChordBox';
 import { Fretboard } from './Fretboard';
@@ -59,6 +60,7 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
   onSessionSaved,
 }) => {
   const preset = INSTRUMENT_PRESETS[settings.guitarType];
+  const tuning = getEffectiveTuning(settings);
   const [game, setGame] = useState<ArcadeGameId>('chord_battle');
   const [duelId, setDuelId] = useState(
     settings.guitarType === 'electric' ? 'e5-a5' : 'em-am'
@@ -79,12 +81,16 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
     string: 1 | 2 | 3 | 4 | 5 | 6;
     fret: number;
     midi: number;
-  }>({ string: 1, fret: 0, midi: 64 + preset.tuningOffset });
+  }>({ string: 1, fret: 0, midi: fretToMidi(1, 0, tuning) });
   const [hitFlashKey, setHitFlashKey] = useState(0);
 
   const holdStartRef = useRef<number | null>(null);
   const cooldownUntilRef = useRef<number>(0);
   const scoreRef = useRef<number>(0);
+  const comboRef = useRef(0);
+  /** Сумма качества засчитанных попаданий, 0..1 каждое */
+  const qualityRef = useRef(0);
+  const deadlineRef = useRef(0);
 
   const duel = useMemo(
     () => CHORD_DUELS.find((d) => d.id === duelId) ?? CHORD_DUELS[0],
@@ -94,9 +100,9 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
   const chordPair = useMemo(() => {
     return duel.pair.map((id) => {
       const raw = CHORD_LIBRARY.find((c) => c.id === id) ?? CHORD_LIBRARY[0];
-      return transposeChordDef(raw, preset.tuningOffset);
+      return transposeChordDef(raw, tuning);
     });
-  }, [duel, preset.tuningOffset]);
+  }, [duel, tuning]);
 
   const activeChord = chordPair[duelSide];
 
@@ -105,7 +111,7 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
       const pool: { string: 1 | 2 | 3 | 4 | 5 | 6; fret: number; midi: number }[] = [];
       for (const s of [1, 2, 3, 4, 5, 6] as const) {
         for (let f = 0; f <= sprintMaxFret; f++) {
-          const midi = fretToMidi(s, f, preset.tuningOffset);
+          const midi = fretToMidi(s, f, tuning);
           const info = midiToNoteInfo(midi);
           if (!info.note.includes('#')) {
             pool.push({ string: s, fret: f, midi });
@@ -116,7 +122,7 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
         avoidMidi !== undefined ? pool.filter((p) => p.midi !== avoidMidi) : pool;
       return filtered[Math.floor(Math.random() * filtered.length)] ?? pool[0];
     },
-    [sprintMaxFret, preset.tuningOffset]
+    [sprintMaxFret, tuning]
   );
 
   const saveArcadeResult = useCallback(
@@ -138,9 +144,9 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
           durationSec: SPRINT_DURATION,
           totalNotes: finalScore,
           cleanHits: finalScore,
-          accuracy: Math.min(100, 75 + Math.min(25, finalScore)),
-          avgClarity: 0.92,
-          avgCentsOff: 10,
+          accuracy: Math.round((qualityRef.current / finalScore) * 100),
+          avgClarity: Number((qualityRef.current / finalScore).toFixed(2)),
+          avgCentsOff: 0,
           problemNotes: [],
         });
         onSessionSaved();
@@ -151,26 +157,36 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
     [game, duel, sprintMaxFret, onSessionSaved]
   );
 
+  const saveResultRef = useRef(saveArcadeResult);
+  saveResultRef.current = saveArcadeResult;
+
   // 60-second countdown timer
   useEffect(() => {
     if (!running) return;
     const id = window.setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          setFinished(true);
-          void saveArcadeResult(scoreRef.current);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+      const left = Math.max(0, Math.ceil((deadlineRef.current - performance.now()) / 1000));
+      setTimeLeft(left);
+      if (left > 0) return;
+      window.clearInterval(id);
+      setRunning(false);
+      setFinished(true);
+      void saveResultRef.current(scoreRef.current);
+    }, 200);
     return () => window.clearInterval(id);
-  }, [running, saveArcadeResult]);
+  }, [running]);
+
+  const bumpCombo = () => {
+    const next = (comboRef.current += 1);
+    setCombo(next);
+    setBestCombo((b) => Math.max(b, next));
+  };
 
   const startGame = () => {
     if (!connected) onConnect();
     scoreRef.current = 0;
+    comboRef.current = 0;
+    qualityRef.current = 0;
+    deadlineRef.current = performance.now() + SPRINT_DURATION * 1000;
     holdStartRef.current = null;
     cooldownUntilRef.current = performance.now() + 250;
     setScore(0);
@@ -187,7 +203,7 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
         first.fret,
         settings.referenceVolume * 0.55,
         preset.synthTimbre,
-        preset.tuningOffset
+        tuning
       );
     }
     setRunning(true);
@@ -195,8 +211,8 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
 
   // Live chromagram for Chord Battle
   const chromaEval = useMemo(
-    () => analyzeChroma(frame.chroma, preset.tuningOffset),
-    [frame.chroma, preset.tuningOffset]
+    () => analyzeChroma(frame.chroma, tuning),
+    [frame.chroma, tuning]
   );
   const chordScore = useMemo(
     () => chromaEval.scoreForChord(activeChord),
@@ -234,11 +250,8 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
           cooldownUntilRef.current = now + 340;
           scoreRef.current += 1;
           setScore(scoreRef.current);
-          setCombo((c) => {
-            const next = c + 1;
-            setBestCombo((b) => Math.max(b, next));
-            return next;
-          });
+          qualityRef.current += Math.min(1, chordScore.score);
+          bumpCombo();
           playSuccessPing(settings.referenceVolume * 0.5);
           setDuelSide((s) => (s === 0 ? 1 : 0));
         }
@@ -256,12 +269,9 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
           cooldownUntilRef.current = now + 220;
           scoreRef.current += 1;
           setScore(scoreRef.current);
+          qualityRef.current += Math.min(1, frame.clarity);
           setHitFlashKey((k) => k + 1);
-          setCombo((c) => {
-            const next = c + 1;
-            setBestCombo((b) => Math.max(b, next));
-            return next;
-          });
+          bumpCombo();
           playSuccessPing(settings.referenceVolume * 0.5);
           const next = pickNextSprintNote(sprintTarget.midi);
           setSprintTarget(next);
@@ -275,6 +285,7 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
     game,
     frame,
     chordMatched,
+    chordScore.score,
     noteMatched,
     settings.referenceVolume,
     sprintTarget.midi,
@@ -287,9 +298,9 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
       frame.midi,
       game === 'note_sprint' ? sprintTarget : null,
       preset.fretCount,
-      preset.tuningOffset
+      tuning
     );
-  }, [frame.midi, game, sprintTarget, preset.fretCount, preset.tuningOffset]);
+  }, [frame.midi, game, sprintTarget, preset.fretCount, tuning]);
 
   const sprintTargetInfo = midiToNoteInfo(sprintTarget.midi);
 
@@ -536,22 +547,19 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
             showAllNotes={settings.showFretboardNotes}
             onFretClick={(s, f) => {
               if (!running) return;
-              if (fretToMidi(s, f, preset.tuningOffset) === sprintTarget.midi) {
+              if (fretToMidi(s, f, tuning) === sprintTarget.midi) {
                 scoreRef.current += 1;
                 setScore(scoreRef.current);
                 setHitFlashKey((k) => k + 1);
-                setCombo((c) => {
-                  const next = c + 1;
-                  setBestCombo((b) => Math.max(b, next));
-                  return next;
-                });
+                qualityRef.current += 1;
+                bumpCombo();
                 playSuccessPing(settings.referenceVolume * 0.5);
                 setSprintTarget(pickNextSprintNote(sprintTarget.midi));
               }
             }}
             previewVolume={settings.referenceVolume}
             synthTimbre={preset.synthTimbre}
-            semitoneOffset={preset.tuningOffset}
+            semitoneOffset={tuning}
           />
         </div>
       )}

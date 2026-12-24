@@ -4,6 +4,9 @@ import type {
   GuitarProTrackSummary,
   NoteStep,
 } from '../../shared/types.js';
+import { quantizeBeats } from './midiConverter.js';
+
+const TICKS_PER_QUARTER = 960; // alphaTab
 
 function inferFinger(fret: number, minWindowFret: number): 0 | 1 | 2 | 3 | 4 {
   if (fret <= 0) return 0;
@@ -42,20 +45,30 @@ export function parseGuitarProBytes(
     const stringCount = primaryStaff.tuning?.length || 6;
     if (stringCount < 4 || stringCount > 8) return;
 
-    const rawNotes: { string: 1 | 2 | 3 | 4 | 5 | 6; fret: number; barIndex: number; chordSize: number }[] = [];
+    const rawNotes: { string: 1 | 2 | 3 | 4 | 5 | 6; fret: number; barIndex: number; chordSize: number; ticks: number }[] = [];
 
     primaryStaff.bars.forEach((bar, barIndex) => {
       const voice = bar.voices[0];
       if (!voice) return;
 
       voice.beats.forEach((beat) => {
-        if (beat.isRest || !beat.notes || beat.notes.length === 0) return;
+        // Паузы, лиги и пропущенные доли продлевают предыдущую ноту, чтобы ритм не сбивался
+        const extendPrevious = () => {
+          if (rawNotes.length > 0) rawNotes[rawNotes.length - 1].ticks += beat.playbackDuration;
+        };
+        if (beat.isRest || !beat.notes || beat.notes.length === 0) {
+          extendPrevious();
+          return;
+        }
 
         // Filter valid fretted, non-tied, non-dead notes
         const playable = beat.notes.filter(
           (n) => !n.isTieDestination && !n.isDead && n.fret >= 0 && n.fret <= 20
         );
-        if (playable.length === 0) return;
+        if (playable.length === 0) {
+          extendPrevious();
+          return;
+        }
 
         // Pick the highest-pitched (melody) note of the beat for single-note trainer
         const chosen = playable.reduce((best, curr) =>
@@ -64,13 +77,17 @@ export function parseGuitarProBytes(
 
         // AlphaTab string numbering is inverted: 1 = lowest pitch (6th string), 6 = highest pitch (1st string)
         const standardStr = stringCount + 1 - chosen.string;
-        if (standardStr < 1 || standardStr > 6) return;
+        if (standardStr < 1 || standardStr > 6) {
+          extendPrevious();
+          return;
+        }
 
         rawNotes.push({
           string: standardStr as 1 | 2 | 3 | 4 | 5 | 6,
           fret: chosen.fret,
           barIndex,
           chordSize: playable.length,
+          ticks: beat.playbackDuration,
         });
       });
     });
@@ -96,10 +113,12 @@ export function parseGuitarProBytes(
         labelParts.push(`акк. (${item.chordSize})`);
       }
 
+      const beats = quantizeBeats(item.ticks / TICKS_PER_QUARTER);
       return {
         string: item.string,
         fret: item.fret,
         finger: inferFinger(item.fret, minFret),
+        ...(beats !== 1 ? { beats } : {}),
         ...(labelParts.length > 0 ? { label: labelParts.join(' • ') } : {}),
       };
     });

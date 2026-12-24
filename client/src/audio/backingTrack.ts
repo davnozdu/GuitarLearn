@@ -1,5 +1,5 @@
 import type { NoteStep } from '../../../shared/types';
-import { fretToMidi, midiToFrequency } from './musicTheory';
+import { baseShift, fretToMidi, type TuningOffset, midiToFrequency } from './musicTheory';
 
 export interface BackingProgression {
   name: string;
@@ -51,12 +51,12 @@ const PROGRESSIONS: Record<'minor_am' | 'minor_em' | 'major_c' | 'major_g', Back
  */
 export function detectBackingProgressionForLesson(
   steps: NoteStep[],
-  semitoneOffset = 0
+  tuning: TuningOffset = 0
 ): BackingProgression {
-  if (steps.length === 0) return PROGRESSIONS.minor_am;
+  const shift = baseShift(tuning);
   const counts = new Array<number>(12).fill(0);
   for (const st of steps) {
-    const midi = fretToMidi(st.string, st.fret, semitoneOffset);
+    const midi = fretToMidi(st.string, st.fret, tuning) - shift;
     counts[((midi % 12) + 12) % 12] += 1;
   }
   const hasFSharp = counts[6] > counts[5];
@@ -72,12 +72,12 @@ export function detectBackingProgressionForLesson(
     chosen = aWeight >= cWeight ? PROGRESSIONS.minor_am : PROGRESSIONS.major_c;
   }
 
-  if (semitoneOffset === 0) return chosen;
+  if (shift === 0) return chosen;
   return {
     name: chosen.name,
     bars: chosen.bars.map((b) => ({
-      bass: b.bass + semitoneOffset,
-      chord: b.chord.map((n) => n + semitoneOffset),
+      bass: b.bass + shift,
+      chord: b.chord.map((n) => n + shift),
     })),
   };
 }

@@ -80,7 +80,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  getStats: () => requestJson<ProgressStats>('/api/stats'),
+  getStats: () => requestJson<ProgressStats>(`/api/stats?tz=${new Date().getTimezoneOffset()}`),
   listRecordings: () => requestJson<RecordingItem[]>('/api/recordings'),
   uploadRecording: async (params: {
     blob: Blob;

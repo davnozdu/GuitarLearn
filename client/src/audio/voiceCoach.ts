@@ -1,5 +1,5 @@
 import type { NoteStep } from '../../../shared/types';
-import { fretToNoteName } from './musicTheory';
+import { fretToNoteName, type TuningOffset } from './musicTheory';
 
 export function isVoiceSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
@@ -34,8 +34,8 @@ export function speakStepInstruction(step: NoteStep): void {
   }
 }
 
-export function describeStepShort(step: NoteStep, semitoneOffset = 0): string {
-  const note = fretToNoteName(step.string, step.fret, semitoneOffset);
+export function describeStepShort(step: NoteStep, tuning: TuningOffset = 0): string {
+  const note = fretToNoteName(step.string, step.fret, tuning);
   return step.fret === 0
     ? `${step.string}-я откр. (${note})`
     : `Стр. ${step.string} • Лад ${step.fret} (${note})`;

@@ -6,7 +6,10 @@ import {
   midiToFrequency,
   midiToNoteInfo,
 } from './musicTheory';
-import { analyzeChroma, extractGuitarChroma } from './chordEngine';
+import { extractGuitarChroma, looksLikeChord } from './chordEngine';
+import { SPECTRAL_WINDOW, StringOnsetDetector } from './onsetDetector';
+import { STRUCK_WINDOW, identifyStruckNote } from './struckNote';
+import { getReferenceSoundingUntil } from './synth';
 
 export interface PitchFrame {
   active: boolean;
@@ -19,8 +22,10 @@ export interface PitchFrame {
   cents: number;           // -50..+50 relative to nearest chromatic note
   buzzing: boolean;        // audible signal but low clarity -> likely fret buzz / muted
   chroma: number[];        // 12-bin normalized chromagram (0=C..11=B) for real-time chord detection
-  detectedChord: string | null;
-  chordConfidence: number; // 0..1
+  /** Счётчик щипков/ударов: увеличивается на каждом новом */
+  onsetId: number;
+  /** Нота последнего щипка, даже если другие струны ещё звенят (перебор) */
+  struckMidi: number | null;
   waveform: number[];      // 48 normalized samples (-1..1) for live oscilloscope
   timestamp: number;
 }
@@ -32,6 +37,15 @@ export interface AudioDeviceOption {
 
 const ZERO_CHROMA = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const WAVEFORM_POINTS = 48;
+/** ~30–40 кадров в секунду: этого хватает для нот, а интерфейс не перерисовывается впустую */
+const MIN_FRAME_MS = 24;
+/** Чуть ниже D2 (Drop D), чтобы слышать и сильно спущенную 6-ю струну */
+const MIN_PITCH_HZ = 55;
+const MAX_PITCH_HZ = 1850;
+/** Через сколько после щипка окно анализа заполнено новой нотой и сколько она остаётся в кадре */
+const STRUCK_READY_MS = 165;
+const STRUCK_HOLD_MS = 450;
+const SAME_STRIKE_MS = 110;
 
 function downsampleWaveform(buf: Float32Array, points = WAVEFORM_POINTS): number[] {
   const out = new Array<number>(points);
@@ -46,6 +60,12 @@ function downsampleWaveform(buf: Float32Array, points = WAVEFORM_POINTS): number
   return out;
 }
 
+function rmsOf(buf: Float32Array, from: number): number {
+  let sum = 0;
+  for (let i = from; i < buf.length; i++) sum += buf[i] * buf[i];
+  return Math.sqrt(sum / Math.max(1, buf.length - from));
+}
+
 function makeAmpDriveCurve(amount: number): Float32Array<ArrayBuffer> {
   const n = 2048;
   const curve = new Float32Array(new ArrayBuffer(n * 4));
@@ -55,6 +75,23 @@ function makeAmpDriveCurve(amount: number): Float32Array<ArrayBuffer> {
     curve[i] = Math.tanh(x * amount) / Math.tanh(amount);
   }
   return curve;
+}
+
+/** Запуск отменён более новым действием пользователя — это не ошибка */
+export class StartCancelledError extends Error {}
+
+function describeInputError(err: unknown): string {
+  const name = err instanceof DOMException ? err.name : '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Доступ к микрофону запрещён. Нажмите на значок замка в адресной строке, разрешите микрофон и попробуйте снова.';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+    return 'Микрофон или аудиокарта не найдены. Проверьте подключение и попробуйте снова.';
+  }
+  if (name === 'NotReadableError' || name === 'AbortError') {
+    return 'Микрофон занят другой программой. Закройте её и попробуйте снова.';
+  }
+  return 'Не удалось подключить микрофон или аудиоинтерфейс.';
 }
 
 export class GuitarAudioEngine {
@@ -76,6 +113,18 @@ export class GuitarAudioEngine {
   private smoothedChroma: number[] = [...ZERO_CHROMA];
   private rafId: number | null = null;
   private freqHistory: number[] = [];
+  private readonly onsetDetector = new StringOnsetDetector();
+  private onsetId = 0;
+  /** Длинный буфер и его копии за последние кадры: нужен звук до щипка */
+  private longAnalyser: AnalyserNode | null = null;
+  private longHistory: Float32Array<ArrayBuffer>[] = [];
+  private beforeStrike: Float32Array | null = null;
+  private strikeAt = 0;
+  private struckMidi: number | null = null;
+  private lastFrameAt = 0;
+  private startToken = 0;
+  /** Вход пропал сам: выдернули USB-карту или отозвали разрешение */
+  onInputLost: (() => void) | null = null;
 
   // Recording state
   private recorder: MediaRecorder | null = null;
@@ -204,26 +253,57 @@ export class GuitarAudioEngine {
       video: false,
     };
 
+    const token = this.startToken;
+    const plainRaw: MediaStreamConstraints = {
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      video: false,
+    };
+    const stream = await this.requestStream([
+      fullConstraints,
+      plainRaw,
+      { audio: true, video: false },
+    ]);
+    // Пока ждали разрешения, вход выключили или запустили заново
+    if (token !== this.startToken) {
+      stream.getTracks().forEach((t) => t.stop());
+      throw new StartCancelledError();
+    }
+    this.stream = stream;
+
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia(fullConstraints);
-    } catch {
-      // Fallback 1: drop channelCount/deviceId, STILL keep noiseSuppression/AGC/EC strictly OFF!
+      await this.buildGraph(stream);
+    } catch (err) {
+      if (token === this.startToken) this.stop();
+      throw err;
+    }
+    if (token !== this.startToken) throw new StartCancelledError();
+    this.loop();
+    return this.listInputDevices();
+  }
+
+  private async requestStream(attempts: MediaStreamConstraints[]): Promise<MediaStream> {
+    let lastError: unknown = null;
+    for (const constraints of attempts) {
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-          },
-          video: false,
-        });
-      } catch {
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (err) {
+        lastError = err;
+        const name = err instanceof DOMException ? err.name : '';
+        // Отказ пользователя или занятый/отсутствующий вход другими параметрами не исправить
+        if (name === 'NotAllowedError' || name === 'SecurityError') break;
       }
     }
+    throw new Error(describeInputError(lastError));
+  }
 
+  private async buildGraph(stream: MediaStream): Promise<void> {
     // Double-enforce raw audio constraints on active track where supported
-    const audioTrack = this.stream.getAudioTracks()[0];
+    const audioTrack = stream.getAudioTracks()[0];
+    audioTrack?.addEventListener('ended', () => {
+      if (this.stream !== stream) return;
+      this.stop();
+      this.onInputLost?.();
+    });
     if (audioTrack?.applyConstraints) {
       audioTrack
         .applyConstraints({
@@ -242,13 +322,16 @@ export class GuitarAudioEngine {
       await this.audioCtx.resume();
     }
 
-    this.sourceNode = this.audioCtx.createMediaStreamSource(this.stream);
+    this.sourceNode = this.audioCtx.createMediaStreamSource(stream);
     this.inputGainNode = this.audioCtx.createGain();
     this.inputGainNode.gain.value = this.inputGain;
 
     this.analyser = this.audioCtx.createAnalyser();
     this.analyser.fftSize = 4096;
     this.analyser.smoothingTimeConstant = 0.25;
+    this.longAnalyser = this.audioCtx.createAnalyser();
+    this.longAnalyser.fftSize = STRUCK_WINDOW;
+    this.analyser.connect(this.longAnalyser);
 
     // Electric guitar mini-amp monitoring nodes
     this.monitorHp = this.audioCtx.createBiquadFilter();
@@ -274,9 +357,13 @@ export class GuitarAudioEngine {
     this.detector.minVolumeDecibels = -58;
 
     this.connectRouting();
-    this.loop();
+  }
 
-    return this.listInputDevices();
+  /** После блокировки экрана или звонка браузер усыпляет AudioContext */
+  resumeIfSuspended(): void {
+    if (this.audioCtx && this.audioCtx.state !== 'running' && this.audioCtx.state !== 'closed') {
+      void this.audioCtx.resume().catch(() => {});
+    }
   }
 
   private connectRouting(): void {
@@ -291,7 +378,9 @@ export class GuitarAudioEngine {
     }
 
     // Channel selection into input preamp gain
-    if (this.inputChannel === 'mix') {
+    const channels = this.stream?.getAudioTracks()[0]?.getSettings?.().channelCount ?? 2;
+    // У моно-входа нет второго канала: «Вх.2» дал бы тишину
+    if (this.inputChannel === 'mix' || channels < 2) {
       this.sourceNode.connect(this.inputGainNode);
     } else {
       const splitter = this.audioCtx.createChannelSplitter(2);
@@ -325,38 +414,60 @@ export class GuitarAudioEngine {
     this.rafId = requestAnimationFrame(this.loop);
     if (!this.analyser || !this.detector || !this.audioCtx || !this.onFrame) return;
 
+    const now = performance.now();
+    if (now - this.lastFrameAt < MIN_FRAME_MS) return;
+    this.lastFrameAt = now;
+
     this.analyser.getFloatTimeDomainData(this.timeBuffer);
     this.analyser.getFloatFrequencyData(this.freqBuffer);
 
-    let sumSq = 0;
-    for (let i = 0; i < this.timeBuffer.length; i++) {
-      const v = this.timeBuffer[i];
-      sumSq += v * v;
-    }
-    const rms = Math.sqrt(sumSq / this.timeBuffer.length);
+    const rms = rmsOf(this.timeBuffer, 0);
     const waveform = downsampleWaveform(this.timeBuffer);
-    const now = performance.now();
+    if (
+      this.onsetDetector.push(
+        this.timeBuffer.subarray(this.timeBuffer.length - SPECTRAL_WINDOW),
+        rmsOf(this.timeBuffer, this.timeBuffer.length - 1024),
+        now,
+        this.noiseGate
+      )
+    ) {
+      this.onsetId += 1;
+      this.struckMidi = null;
+      // Второе срабатывание на том же щипке не должно подменить звук «до» звуком самой ноты
+      if (!this.beforeStrike || now - this.strikeAt >= SAME_STRIKE_MS) {
+        this.strikeAt = now;
+        this.beforeStrike = this.longHistory[0]?.slice() ?? null;
+      }
+    }
+    this.trackStruckNote(now);
 
-    if (rms < this.noiseGate) {
+    const base = {
+      rms,
+      waveform,
+      onsetId: this.onsetId,
+      struckMidi: this.struckMidi,
+      timestamp: now,
+      frequency: null,
+      midi: null,
+      noteName: null,
+      ruNoteName: null,
+      cents: 0,
+    };
+
+    // Из динамиков звучит нота самого тренажёра: микрофон слышит её, а не гитару
+    const referenceSounding = now < getReferenceSoundingUntil();
+    if (rms < this.noiseGate || referenceSounding) {
       this.freqHistory = [];
       for (let i = 0; i < 12; i++) {
-        this.smoothedChroma[i] *= 0.65;
+        this.smoothedChroma[i] *= referenceSounding ? 0 : 0.65;
       }
       this.onFrame({
+        ...base,
+        struckMidi: null,
         active: false,
-        rms,
-        frequency: null,
         clarity: 0,
-        midi: null,
-        noteName: null,
-        ruNoteName: null,
-        cents: 0,
         buzzing: false,
         chroma: [...this.smoothedChroma],
-        detectedChord: null,
-        chordConfidence: 0,
-        waveform,
-        timestamp: now,
       });
       return;
     }
@@ -367,33 +478,24 @@ export class GuitarAudioEngine {
       this.analyser.fftSize
     );
     for (let i = 0; i < 12; i++) {
-      this.smoothedChroma[i] = this.smoothedChroma[i] * 0.55 + rawChroma[i] * 0.45;
+      this.smoothedChroma[i] = this.smoothedChroma[i] * 0.4 + rawChroma[i] * 0.6;
     }
-    const chordEval = analyzeChroma(this.smoothedChroma);
 
     const [rawFreq, clarity] = this.detector.findPitch(
       this.timeBuffer,
       this.audioCtx.sampleRate
     );
-
-    const inGuitarRange = rawFreq >= 70 && rawFreq <= 1850;
+    const inGuitarRange = rawFreq >= MIN_PITCH_HZ && rawFreq <= MAX_PITCH_HZ;
 
     if (!inGuitarRange || clarity < Math.max(0.55, this.minClarity - 0.16)) {
+      this.freqHistory = [];
       this.onFrame({
+        ...base,
         active: true,
-        rms,
-        frequency: null,
         clarity,
-        midi: null,
-        noteName: null,
-        ruNoteName: null,
-        cents: 0,
-        buzzing: rms > this.noiseGate * 1.8 && clarity < 0.72 && chordEval.confidence < 0.62,
+        // Аккорд тоже даёт низкую «чистоту» одной ноты — это не дребезг
+        buzzing: rms > this.noiseGate * 1.8 && clarity < 0.72 && !looksLikeChord(this.smoothedChroma),
         chroma: [...this.smoothedChroma],
-        detectedChord: chordEval.detectedChord,
-        chordConfidence: chordEval.confidence,
-        waveform,
-        timestamp: now,
       });
       return;
     }
@@ -403,29 +505,39 @@ export class GuitarAudioEngine {
     const sorted = [...this.freqHistory].sort((a, b) => a - b);
     const smoothFreq = sorted[Math.floor(sorted.length / 2)];
 
-    const exactMidi = frequencyToExactMidi(smoothFreq);
-    const nearestMidi = Math.round(exactMidi);
-    const targetFreq = midiToFrequency(nearestMidi);
-    const cents = Math.round(centsBetweenFrequencies(smoothFreq, targetFreq));
+    const nearestMidi = Math.round(frequencyToExactMidi(smoothFreq));
     const noteInfo = midiToNoteInfo(nearestMidi);
 
     this.onFrame({
+      ...base,
       active: true,
-      rms,
       frequency: smoothFreq,
       clarity,
       midi: nearestMidi,
       noteName: noteInfo.fullName,
       ruNoteName: `${noteInfo.ruNote}${noteInfo.octave}`,
-      cents,
+      cents: Math.round(centsBetweenFrequencies(smoothFreq, midiToFrequency(nearestMidi))),
       buzzing: clarity < this.minClarity,
       chroma: [...this.smoothedChroma],
-      detectedChord: chordEval.detectedChord,
-      chordConfidence: chordEval.confidence,
-      waveform,
-      timestamp: now,
     });
   };
+
+  private trackStruckNote(now: number): void {
+    if (!this.longAnalyser || !this.audioCtx) return;
+    const buf =
+      this.longHistory.length >= 4
+        ? this.longHistory.shift()!
+        : new Float32Array(new ArrayBuffer(STRUCK_WINDOW * 4));
+    this.longAnalyser.getFloatTimeDomainData(buf);
+    this.longHistory.push(buf);
+
+    const sinceStrike = now - this.strikeAt;
+    if (this.beforeStrike && sinceStrike >= STRUCK_READY_MS) {
+      this.struckMidi = identifyStruckNote(this.beforeStrike, buf, this.audioCtx.sampleRate);
+      this.beforeStrike = null;
+    }
+    if (sinceStrike > STRUCK_READY_MS + STRUCK_HOLD_MS) this.struckMidi = null;
+  }
 
   startRecording(): void {
     if (!this.stream) {
@@ -491,6 +603,11 @@ export class GuitarAudioEngine {
   }
 
   stop(): void {
+    this.startToken += 1;
+    this.onsetDetector.reset();
+    this.longHistory = [];
+    this.beforeStrike = null;
+    this.struckMidi = null;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;

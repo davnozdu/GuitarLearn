@@ -24,6 +24,6 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/certs/')) return;
 
   event.respondWith(
-    fetch(req).catch(() => caches.match(req))
+    fetch(req).catch(() => caches.match(req).then((hit) => hit || Response.error()))
   );
 });

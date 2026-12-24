@@ -4,9 +4,32 @@ import type { Lesson, NoteStep } from '../../../shared/types.js';
 import { parseGuitarProBytes } from '../gpImporter.js';
 import {
   exportStepsToMidiBuffer,
+  stringShiftFromSettings,
   parseMidiBytes,
   parseTextNotesToTab,
 } from '../midiConverter.js';
+
+const MAX_STEPS = 2000;
+
+function sanitizeSteps(raw: unknown[]): NoteStep[] | null {
+  if (raw.length > MAX_STEPS) return null;
+  const steps: NoteStep[] = [];
+  for (const item of raw) {
+    const s = (item ?? {}) as Partial<NoteStep>;
+    if (!Number.isInteger(s.string) || s.string! < 1 || s.string! > 6) return null;
+    if (!Number.isInteger(s.fret) || s.fret! < 0 || s.fret! > 24) return null;
+    const finger = Number.isInteger(s.finger) && s.finger! >= 0 && s.finger! <= 4 ? s.finger! : 0;
+    const beats = Number(s.beats);
+    steps.push({
+      string: s.string!,
+      fret: s.fret!,
+      finger,
+      ...(beats > 0 && beats <= 16 ? { beats } : {}),
+      ...(typeof s.label === 'string' && s.label ? { label: s.label.slice(0, 120) } : {}),
+    });
+  }
+  return steps;
+}
 
 export async function registerSongRoutes(
   app: FastifyInstance,
@@ -25,7 +48,13 @@ export async function registerSongRoutes(
           .code(400)
           .send({ error: 'title and at least one step are required' });
       }
-      const created = db.createCustomSong(body);
+      const steps = sanitizeSteps(body.steps);
+      if (!steps) {
+        return reply.code(400).send({
+          error: 'Некорректные ноты: струна должна быть от 1 до 6, лад от 0 до 24.',
+        });
+      }
+      const created = db.createCustomSong({ ...body, steps });
       return reply.code(201).send(created);
     }
   );
@@ -62,8 +91,7 @@ export async function registerSongRoutes(
     if (!filePart) {
       return reply.code(400).send({ error: 'MIDI-файл (.mid) обязателен' });
     }
-    const settings = db.getSettings();
-    const semitoneOffset = settings.guitarType === 'guitalele' ? 5 : 0;
+    const semitoneOffset = stringShiftFromSettings(db.getSettings());
     const buffer = await filePart.toBuffer();
     try {
       const parsed = parseMidiBytes(
@@ -95,13 +123,10 @@ export async function registerSongRoutes(
       if (!text) {
         return reply.code(400).send({ error: 'Введите хотя бы одну ноту.' });
       }
-      const settings = db.getSettings();
       const offset =
         typeof req.body?.semitoneOffset === 'number'
           ? req.body.semitoneOffset
-          : settings.guitarType === 'guitalele'
-            ? 5
-            : 0;
+          : stringShiftFromSettings(db.getSettings());
       const result = parseTextNotesToTab(text, offset);
       if (result.steps.length === 0) {
         return reply.code(422).send({
@@ -121,8 +146,7 @@ export async function registerSongRoutes(
       if (!Array.isArray(steps) || steps.length === 0) {
         return reply.code(400).send({ error: 'steps[] is required for MIDI export' });
       }
-      const settings = db.getSettings();
-      const semitoneOffset = settings.guitarType === 'guitalele' ? 5 : 0;
+      const semitoneOffset = stringShiftFromSettings(db.getSettings());
       const midiBuf = exportStepsToMidiBuffer(steps, {
         title: req.body?.title || 'GuitarLearn',
         bpm: req.body?.bpm || 90,

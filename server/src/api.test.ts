@@ -337,4 +337,95 @@ describe('GuitarLearn API & Auth', () => {
     assert.equal(all[0].capo, 2);
     assert.equal(db.deleteChordSong(created.id), true);
   });
+
+  const midiFile = (format: number, chunks: Buffer[], tracks = chunks.length) => {
+    const h = Buffer.alloc(14);
+    h.write('MThd', 0, 'ascii');
+    h.writeUInt32BE(6, 4);
+    h.writeUInt16BE(format, 8);
+    h.writeUInt16BE(tracks, 10);
+    h.writeUInt16BE(480, 12);
+    return new Uint8Array(Buffer.concat([h, ...chunks]));
+  };
+  const chunk = (id: string, data: number[]) => {
+    const h = Buffer.alloc(8);
+    h.write(id, 0, 'ascii');
+    h.writeUInt32BE(data.length, 4);
+    return Buffer.concat([h, Buffer.from(data)]);
+  };
+
+  it('imports Format 0 MIDI with drums, keeps the first tempo and chord rhythm', () => {
+    const data = [
+      0x00, 0xff, 0x51, 3, 0x07, 0xa1, 0x20, // 120 BPM
+      0x00, 0x99, 36, 100, // барабан
+      0x00, 0x90, 60, 90, 0x00, 0x90, 64, 90, // аккорд
+      0x87, 0x40, 0x80, 60, 0, 0x00, 0x80, 64, 0, // через 960 тиков = 2 доли
+      0x00, 0x90, 62, 90, 0x83, 0x60, 0x80, 62, 0,
+      0x00, 0xff, 0x51, 3, 0x0f, 0x42, 0x40, // 60 BPM в конце
+      0x00, 0xff, 0x2f, 0,
+    ];
+    const parsed = parseMidiBytes(midiFile(0, [chunk('XFIH', [1, 2, 3]), chunk('MTrk', data)], 1));
+    assert.equal(parsed.bpm, 120);
+    assert.equal(parsed.tracks.length, 1);
+    assert.equal(parsed.tracks[0].steps.length, 2);
+    assert.equal(parsed.tracks[0].steps[0].beats, 2);
+  });
+
+  it('understands flats in Russian and Latin note names', () => {
+    const open: Record<number, number> = { 1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 40 };
+    const midis = (t: string) => parseTextNotesToTab(t).steps.map((s) => open[s.string] + s.fret);
+    assert.deepEqual(midis('Ля-бемоль3 Сиb3 Cb4 B#3 Си бемоль3 Фа диез3'), [56, 58, 59, 60, 58, 54]);
+  });
+
+  it('keeps rhythm when importing Guitar Pro', () => {
+    const tex = '. :4 0.6 :2 3.6 :8 0.1 :4 r 1.1';
+    const parsed = parseGuitarProBytes(new TextEncoder().encode(tex), 'r.tex');
+    assert.deepEqual(parsed.tracks[0].steps.map((s) => s.beats ?? 1), [1, 2, 2, 1]);
+  });
+
+  it('counts practice days in the student time zone and uses all sessions', () => {
+    const base = {
+      lessonTitle: 'x', category: 'basics' as const, mode: 'wait' as const, bpm: 60,
+      durationSec: 60, totalNotes: 1, cleanHits: 1, accuracy: 90, avgClarity: 0.9,
+      avgCentsOff: 1, problemNotes: [],
+    };
+    db.createSession({ ...base, lessonId: 'very-first' });
+    for (let i = 0; i < 210; i++) db.createSession({ ...base, lessonId: 'other' });
+    const stats = db.getProgressStats(-14 * 60);
+    assert.ok(stats.completedLessonIds.includes('very-first'));
+    assert.equal(stats.dailyMinutes.at(-1)!.date, new Date(Date.now() + 14 * 3_600_000).toISOString().slice(0, 10));
+    assert.ok(stats.dailyMinutes.at(-1)!.minutes >= 200);
+    assert.ok(stats.streakDays >= 1);
+  });
+
+  it('rejects malformed songs and survives incomplete sessions', async () => {
+    const app = await buildAppServer(config, db);
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'admin', password: 'newpassword456' },
+    });
+    const headers = { cookie: extractCookieHeader(login.headers['set-cookie']) };
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, payload, headers });
+    const bad = await post('/api/songs', { title: 'x', steps: [{ string: 9, fret: 0 }] });
+    assert.equal(bad.statusCode, 400);
+    const ok = await post('/api/songs', { title: 'x', steps: [{ string: 1, fret: 0, finger: 0 }] });
+    assert.equal(ok.statusCode, 201);
+    const sess = await post('/api/sessions', { lessonId: 'a', lessonTitle: 'b' });
+    assert.equal(sess.statusCode, 201);
+    assert.equal(sess.json().bpm, 0);
+    const big = await post('/api/ai/analyze-posture', { imageDataUrl: 'x'.repeat(2_000_000) });
+    assert.equal(big.statusCode, 400, 'снимок больше 1 МБ не должен давать 413');
+    await app.close();
+  });
+
+  it('returns 404 for missing model files instead of index.html', async () => {
+    fs.mkdirSync(config.clientDistDir, { recursive: true });
+    fs.writeFileSync(path.join(config.clientDistDir, 'index.html'), '<html></html>');
+    const app = await buildAppServer(config, db);
+    const missing = await app.inject({ url: '/mediapipe/models/hand_landmarker.task' });
+    assert.equal(missing.statusCode, 404);
+    assert.equal((await app.inject({ url: '/lessons' })).statusCode, 200);
+    await app.close();
+  });
 });

@@ -1,5 +1,7 @@
 # Stage 1: Build React frontend
-FROM node:24-alpine AS client-builder
+# Результат обоих этапов сборки — чистый JS без нативных модулей, поэтому собираем их на родной
+# архитектуре: под эмуляцией arm64 npm и Vite работают в разы дольше
+FROM --platform=$BUILDPLATFORM node:24-alpine AS client-builder
 WORKDIR /app
 COPY shared ./shared
 COPY client/package*.json ./client/
@@ -18,7 +20,7 @@ RUN mkdir -p /app/client/dist/mediapipe/wasm /app/client/dist/mediapipe/models /
       "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
 
 # Stage 2: Build Fastify TypeScript backend
-FROM node:24-alpine AS server-builder
+FROM --platform=$BUILDPLATFORM node:24-alpine AS server-builder
 WORKDIR /app
 COPY shared ./shared
 COPY server/package*.json ./server/

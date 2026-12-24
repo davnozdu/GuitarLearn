@@ -4,6 +4,7 @@ import {
   FINGER_INFO,
   STANDARD_STRINGS,
   fretToNoteName,
+  type TuningOffset,
 } from '../audio/musicTheory';
 
 export interface TabHighwayProps {
@@ -12,7 +13,7 @@ export interface TabHighwayProps {
   active?: boolean;
   isMatched?: boolean;
   holdProgress?: number;
-  semitoneOffset?: number;
+  semitoneOffset?: TuningOffset;
   /** Optional A-B loop range [startIdx, endIdx] inclusive */
   loopRange?: [number, number] | null;
   /** 0..1 opacity for upcoming hints (Memory Mode) */

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { UserSettings } from '../../../shared/types';
 import type { GuitarChordDef } from '../audio/chordEngine';
+import type { TuningOffset } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { playFretNote } from '../audio/synth';
@@ -89,7 +90,7 @@ interface StrumTrainerPanelProps {
   frame: PitchFrame;
   connected: boolean;
   settings: UserSettings;
-  effectiveOffset: number;
+  effectiveOffset: TuningOffset;
   onConnect: () => void;
 }
 
@@ -121,8 +122,8 @@ export const StrumTrainerPanel: React.FC<StrumTrainerPanelProps> = ({
   const grooveRef = useRef(groove);
   const demoRef = useRef(demoSound);
   const volRef = useRef(settings.metronomeVolume);
-  const prevRmsRef = useRef(0);
-  const lastOnsetRef = useRef(0);
+  const lastOnsetIdRef = useRef(frame.onsetId);
+  const hitStepRef = useRef(-1);
   const activeStepRef = useRef(-1);
   const ctxRef = useRef<AudioContext | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -160,6 +161,10 @@ export const StrumTrainerPanel: React.FC<StrumTrainerPanelProps> = ({
       }, idx * 14);
     });
   };
+
+  // Таймер живёт дольше одного рендера: аккорд, громкость и строй берём свежие
+  const playStrumDemoRef = useRef(playStrumDemo);
+  playStrumDemoRef.current = playStrumDemo;
 
   // Stop cleanly on unmount
   useEffect(() => {
@@ -213,6 +218,7 @@ export const StrumTrainerPanel: React.FC<StrumTrainerPanelProps> = ({
         setHitMask({});
       }
       activeStepRef.current = cur;
+      hitStepRef.current = -1;
       setActiveStep(cur);
 
       const action = pattern.steps[cur];
@@ -233,7 +239,13 @@ export const StrumTrainerPanel: React.FC<StrumTrainerPanelProps> = ({
             );
           }
         } else {
-          const hits = getPatternHitsForStep(grooveRef.current, stepIdx);
+          const hits = getPatternHitsForStep(
+            grooveRef.current,
+            // Блюз записан триолями: восьмую переводим в шаг триольной сетки (свинг)
+            grooveRef.current === 'blues'
+              ? Math.floor(stepIdx / 2) * 3 + (stepIdx % 2 === 1 ? 2 : 0)
+              : stepIdx
+          );
           for (const h of hits) {
             triggerDrumVoice(
               ctxRef.current,
@@ -246,7 +258,7 @@ export const StrumTrainerPanel: React.FC<StrumTrainerPanelProps> = ({
         }
       }
 
-      playStrumDemo(action);
+      playStrumDemoRef.current(action);
 
       stepIdx += 1;
       const eighthMs = Math.round((60 / Math.max(35, bpmRef.current)) * 500);
@@ -266,29 +278,16 @@ export const StrumTrainerPanel: React.FC<StrumTrainerPanelProps> = ({
 
   // Live microphone strum attack detection!
   useEffect(() => {
-    const rms = frame.rms;
-    const prev = prevRmsRef.current;
-    prevRmsRef.current = rms;
+    if (frame.onsetId === lastOnsetIdRef.current) return;
+    lastOnsetIdRef.current = frame.onsetId;
 
     if (!running || !connected) return;
     const step = activeStepRef.current;
-    if (step < 0) return;
-
-    const now = frame.timestamp || performance.now();
-    const minGap = Math.max(110, (60 / bpm) * 280);
-    const thresh = Math.max(settings.noiseGate * 1.4, 0.018);
-
-    if (rms > thresh && rms > prev * 1.38 && now - lastOnsetRef.current > minGap) {
-      lastOnsetRef.current = now;
-      if (pattern.steps[step] !== '-') {
-        setHitMask((m) => {
-          if (m[step]) return m;
-          setHitsTotal((h) => h + 1);
-          return { ...m, [step]: true };
-        });
-      }
-    }
-  }, [frame, running, connected, bpm, settings.noiseGate, pattern]);
+    if (step < 0 || hitStepRef.current === step || pattern.steps[step] === '-') return;
+    hitStepRef.current = step;
+    setHitsTotal((h) => h + 1);
+    setHitMask((m) => ({ ...m, [step]: true }));
+  }, [frame.onsetId, running, connected, pattern]);
 
   const rhythmPct =
     expectedTotal > 0 ? Math.min(100, Math.round((hitsTotal / expectedTotal) * 100)) : null;
@@ -301,6 +300,11 @@ export const StrumTrainerPanel: React.FC<StrumTrainerPanelProps> = ({
             Тренажёр боя правой руки (аккорд {chord.name})
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">{pattern.description}</p>
+          {connected && (
+            <p className="text-[11px] text-amber-200/90 mt-1">
+              Наденьте наушники: иначе микрофон услышит барабаны и пример из динамиков и засчитает их за ваши удары.
+            </p>
+          )}
         </div>
 
         <div className="flex items-center gap-2">

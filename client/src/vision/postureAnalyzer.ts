@@ -5,6 +5,7 @@ export interface Landmark3D {
   x: number;
   y: number;
   z: number;
+  visibility?: number;
 }
 
 export type CheckStatus = 'good' | 'warn' | 'fix' | 'missing';
@@ -16,6 +17,21 @@ export interface PostureCheckItem {
   score: number; // 0..100
   valueText: string;
   advice: string;
+}
+
+/**
+ * MediaPipe отдаёт x в долях ширины, а y в долях высоты кадра. На 16:9 это сжимает
+ * картинку по горизонтали и искажает все углы, поэтому приводим y к масштабу x.
+ */
+export function correctAspect(points: Landmark3D[], videoWidth: number, videoHeight: number): Landmark3D[] {
+  const k = videoHeight / Math.max(1, videoWidth);
+  return points.map((p) => ({ ...p, y: p.y * k }));
+}
+
+/** Модель осанки возвращает все 33 точки всегда, даже догадки за краем кадра */
+function isReliable(p: Landmark3D | undefined, yMax: number): p is Landmark3D {
+  if (!p) return false;
+  return (p.visibility ?? 1) >= 0.5 && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= yMax;
 }
 
 export interface PostureAnalysisReport {
@@ -34,10 +50,6 @@ export interface PostureAnalysisReport {
 
 function dist2D(a: Landmark3D, b: Landmark3D): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
-}
-
-function dist3D(a: Landmark3D, b: Landmark3D): number {
-  return Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) * 0.7);
 }
 
 /**
@@ -84,9 +96,7 @@ export function assignGuitarHands(
     return { frettingHand: null, pickingHand: null, frettingIdx: -1, pickingIdx: -1 };
   }
 
-  // Note: MediaPipe returns handedness from the person's perspective on mirrored webcam images,
-  // which can invert depending on camera mirroring. Using relative X position across the torso
-  // is super robust when 2 hands are visible, and handedness helps when 1 hand is visible!
+  // Две руки надёжнее различать по взаимному положению, одну — по метке модели.
   if (hands.length >= 2) {
     const x0 = hands[0][0].x;
     const x1 = hands[1][0].x;
@@ -104,13 +114,16 @@ export function assignGuitarHands(
     };
   }
 
-  // Single hand visible: decide by position on screen (or handedness label)
+  // Видна одна рука: верим модели, какая это рука, а при сомнении смотрим на положение в кадре
   const h = hands[0];
-  const label = handednesses[0]?.[0]?.categoryName ?? '';
-  const wristX = h[0].x;
-  const looksLikeFretting = leftHanded
-    ? wristX < 0.55 || label === 'Right'
-    : wristX > 0.45 || label === 'Left';
+  const label = handednesses[0]?.[0];
+  const frettingLabel = leftHanded ? 'Right' : 'Left';
+  const looksLikeFretting =
+    label && label.score >= 0.8
+      ? label.categoryName === frettingLabel
+      : leftHanded
+        ? h[0].x < 0.5
+        : h[0].x > 0.5;
 
   if (looksLikeFretting) {
     return { frettingHand: h, pickingHand: null, frettingIdx: 0, pickingIdx: -1 };
@@ -128,19 +141,25 @@ export function analyzeGuitarPosture(params: {
   poseLandmarks: Landmark3D[] | null;
   guitarType: GuitarType;
   leftHanded: boolean;
-  audioFrame: PitchFrame;
+  audioFrame: Pick<PitchFrame, 'active' | 'buzzing' | 'noteName'>;
   micConnected: boolean;
+  videoWidth: number;
+  videoHeight: number;
 }): PostureAnalysisReport {
+  const { pickingHand, videoWidth, videoHeight } = params;
+  const toSquare = (pts: Landmark3D[] | null) =>
+    pts && correctAspect(pts, videoWidth, videoHeight);
+  const frettingHand = toSquare(params.frettingHand);
+  const poseLandmarks = toSquare(params.poseLandmarks);
+  const yMax = videoHeight / Math.max(1, videoWidth);
   const {
-    frettingHand,
-    pickingHand,
-    poseLandmarks,
     guitarType,
     leftHanded,
     audioFrame,
     micConnected,
   } = params;
 
+  const frettingSide = leftHanded ? 'правую' : 'левую';
   const isStrictClassical = guitarType === 'classical' || guitarType === 'guitalele';
   const checks: PostureCheckItem[] = [];
   const warningLandmarks: number[] = [];
@@ -202,7 +221,7 @@ export function analyzeGuitarPosture(params: {
       status: 'missing',
       score: 0,
       valueText: 'Не видно кисть',
-      advice: 'Покажите левую руку на грифе в кадр камеры.',
+      advice: `Покажите ${frettingSide} руку на грифе в кадр камеры.`,
     });
   }
 
@@ -312,11 +331,12 @@ export function analyzeGuitarPosture(params: {
 
   // 4) Wrist Alignment (forearm elbow -> wrist -> middle MCP angle)
   const frettingElbowIdx = leftHanded ? 14 : 13; // MediaPipe Pose: 13=left_elbow, 14=right_elbow
-  const frettingWristPoseIdx = leftHanded ? 16 : 15;
-  if (frettingHand && poseLandmarks && poseLandmarks[frettingElbowIdx]) {
-    const elbow = poseLandmarks[frettingElbowIdx];
-    const wrist = frettingHand[0];
-    const midMcp = frettingHand[9];
+  const elbowPoint = poseLandmarks?.[frettingElbowIdx];
+  if (frettingHand && isReliable(elbowPoint, yMax)) {
+    // Глубину (z) не берём: у модели позы и модели кисти разные точки отсчёта
+    const elbow = { ...elbowPoint, z: 0 };
+    const wrist = { ...frettingHand[0], z: 0 };
+    const midMcp = { ...frettingHand[9], z: 0 };
     const straightAngle = angleDeg(elbow, wrist, midMcp); // 180° = perfectly straight wrist
     const bendDeviation = Math.round(Math.abs(180 - straightAngle));
 
@@ -353,16 +373,15 @@ export function analyzeGuitarPosture(params: {
       });
     }
   } else if (frettingHand) {
-    // Fallback heuristic if elbow is outside camera frame
-    const wristToKnuckle = dist3D(frettingHand[0], frettingHand[9]);
+    // Без локтя угол не измерить: честно говорим об этом, а не ставим оценку наугад
     checks.push({
       id: 'wrist',
       label: 'Положение запястья',
-      status: wristToKnuckle > 0.04 ? 'good' : 'warn',
-      score: wristToKnuckle > 0.04 ? 85 : 68,
+      status: 'missing',
+      score: 0,
       valueText: 'Локоть вне кадра',
       advice:
-        'Отодвиньтесь чуть дальше, чтобы в кадр попал локоть — тогда точнее проверю угол запястья.',
+        'Отодвиньтесь чуть дальше, чтобы в кадр попал локоть — тогда проверю угол запястья.',
     });
   } else {
     checks.push({
@@ -376,16 +395,12 @@ export function analyzeGuitarPosture(params: {
   }
 
   // 5) Shoulders & Relaxed Posture (from PoseLandmarker 11=left_shoulder, 12=right_shoulder)
-  if (poseLandmarks && poseLandmarks[11] && poseLandmarks[12]) {
-    const lSh = poseLandmarks[11];
-    const rSh = poseLandmarks[12];
+  if (isReliable(poseLandmarks?.[11], yMax) && isReliable(poseLandmarks?.[12], yMax)) {
+    const lSh = poseLandmarks![11];
+    const rSh = poseLandmarks![12];
     const shoulderSpan = Math.max(0.08, dist2D(lSh, rSh));
     const tiltRatio = Math.abs(lSh.y - rSh.y) / shoulderSpan;
     const raisedSide = lSh.y < rSh.y ? 'Левое' : 'Правое';
-
-    // Also check if picking wrist is overly hunched near shoulder
-    const _poseWrist = poseLandmarks[frettingWristPoseIdx];
-    void _poseWrist;
 
     if (tiltRatio > 0.22) {
       checks.push({
@@ -426,36 +441,7 @@ export function analyzeGuitarPosture(params: {
     });
   }
 
-  // Compute overall score across visible checks
-  const scoredChecks = checks.filter((c) => c.status !== 'missing');
-  const overallScore =
-    scoredChecks.length > 0
-      ? Math.round(
-          scoredChecks.reduce((acc, c) => acc + c.score, 0) / scoredChecks.length
-        )
-      : 0;
-
-  // Pick top priority corrective tip
-  const worstFix = checks.find((c) => c.status === 'fix');
-  const worstWarn = checks.find((c) => c.status === 'warn');
-
-  let headline = 'Покажите себя с гитарой в кадре';
-  let primaryAction =
-    'Сядьте на расстоянии вытянутой руки от камеры, чтобы были видны плечи и кисти на гитаре.';
-
-  if (scoredChecks.length > 0) {
-    if (worstFix) {
-      headline = `Поправьте: ${worstFix.label.toLowerCase()}`;
-      primaryAction = worstFix.advice;
-    } else if (worstWarn) {
-      headline = `Почти идеально! Чуть поправьте: ${worstWarn.label.toLowerCase()}`;
-      primaryAction = worstWarn.advice;
-    } else {
-      headline = 'Отличная постановка рук и посадка! 🎸';
-      primaryAction =
-        'Запястье ровное, пальцы сгруппированы «молоточками», плечи расслаблены. Так держать!';
-    }
-  }
+  const { overallScore, headline, primaryAction } = summarizeChecks(checks);
 
   // Fuse Camera + Live Microphone!
   let combinedMicTip: string | null = null;
@@ -490,4 +476,112 @@ export function analyzeGuitarPosture(params: {
     checks,
     warningLandmarks,
   };
+}
+
+function summarizeChecks(
+  checks: PostureCheckItem[]
+): Pick<PostureAnalysisReport, 'overallScore' | 'headline' | 'primaryAction'> {
+  // Compute overall score across visible checks
+  const scoredChecks = checks.filter((c) => c.status !== 'missing');
+  const overallScore =
+    scoredChecks.length > 0
+      ? Math.round(
+          scoredChecks.reduce((acc, c) => acc + c.score, 0) / scoredChecks.length
+        )
+      : 0;
+
+  // Pick top priority corrective tip
+  const worstFix = checks.find((c) => c.status === 'fix');
+  const worstWarn = checks.find((c) => c.status === 'warn');
+
+  let headline = 'Покажите себя с гитарой в кадре';
+  let primaryAction =
+    'Сядьте на расстоянии вытянутой руки от камеры, чтобы были видны плечи и кисти на гитаре.';
+
+  // Без руки на грифе нельзя ни хвалить, ни ставить общую оценку
+  const handMissing = checks.some((c) => c.id === 'curl' && c.status === 'missing');
+  if (handMissing && scoredChecks.length > 0 && !worstFix && !worstWarn) {
+    return {
+      overallScore: 0,
+      headline: 'Плечи в порядке, не вижу руку на грифе',
+      primaryAction: 'Поверните камеру или отодвиньтесь, чтобы кисть на грифе была видна целиком.',
+    };
+  }
+
+  if (scoredChecks.length > 0) {
+    if (worstFix) {
+      headline = `Поправьте: ${worstFix.label.toLowerCase()}`;
+      primaryAction = worstFix.advice;
+    } else if (worstWarn) {
+      headline = `Почти идеально! Чуть поправьте: ${worstWarn.label.toLowerCase()}`;
+      primaryAction = worstWarn.advice;
+    } else {
+      headline = 'Отличная постановка рук и посадка! 🎸';
+      primaryAction =
+        'Запястье ровное, пальцы сгруппированы «молоточками», плечи расслаблены. Так держать!';
+    }
+  }
+
+  return { overallScore, headline, primaryAction };
+}
+
+const STATUS_HOLD_MS = 700;
+const LANDMARK_SMOOTHING = 0.45;
+
+/**
+ * Точки от нейросети дрожат, и на границе порога совет менялся бы несколько раз в секунду.
+ * Сглаживаем точки, а новый вывод показываем, только если он продержался STATUS_HOLD_MS.
+ */
+export class PostureStabilizer {
+  private smoothed = new Map<string, Landmark3D[]>();
+  private shown = new Map<string, PostureCheckItem>();
+  private pending = new Map<string, { status: CheckStatus; since: number }>();
+
+  smooth(key: 'hand' | 'pose', points: Landmark3D[] | null): Landmark3D[] | null {
+    const prev = this.smoothed.get(key);
+    if (!points) {
+      this.smoothed.delete(key);
+      return null;
+    }
+    // Далёкий скачок — это другая рука или новое появление, а не дрожание
+    const jumped = prev && dist2D(prev[0], points[0]) > 0.15;
+    const next =
+      !prev || jumped
+        ? points
+        : points.map((p, i) => ({
+            ...p,
+            x: prev[i].x + (p.x - prev[i].x) * LANDMARK_SMOOTHING,
+            y: prev[i].y + (p.y - prev[i].y) * LANDMARK_SMOOTHING,
+            z: prev[i].z + (p.z - prev[i].z) * LANDMARK_SMOOTHING,
+          }));
+    this.smoothed.set(key, next);
+    return next;
+  }
+
+  stabilize(report: PostureAnalysisReport, now: number): PostureAnalysisReport {
+    const checks = report.checks.map((check) => {
+      const shown = this.shown.get(check.id);
+      if (!shown || shown.status === check.status) {
+        this.pending.delete(check.id);
+        this.shown.set(check.id, check);
+        return check;
+      }
+      const pending = this.pending.get(check.id);
+      if (!pending || pending.status !== check.status) {
+        this.pending.set(check.id, { status: check.status, since: now });
+        return shown;
+      }
+      if (now - pending.since < STATUS_HOLD_MS) return shown;
+      this.pending.delete(check.id);
+      this.shown.set(check.id, check);
+      return check;
+    });
+    return { ...report, checks, ...summarizeChecks(checks) };
+  }
+
+  reset(): void {
+    this.smoothed.clear();
+    this.shown.clear();
+    this.pending.clear();
+  }
 }

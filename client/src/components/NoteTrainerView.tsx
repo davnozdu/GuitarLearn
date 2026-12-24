@@ -24,8 +24,10 @@ import {
   midiToNoteInfo,
   pickBestPositionForMidi,
 } from '../audio/musicTheory';
+import type { TuningOffset } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { getEffectiveTuning } from '../audio/effectiveTuning';
 import { playFretNote, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
 import { SingleNoteStaff } from './StaffNotation';
@@ -64,7 +66,7 @@ const SCOPES: { id: NoteScope; label: string; desc: string }[] = [
 function buildNotePool(
   scope: NoteScope,
   stringFilter: 0 | 1 | 2 | 3 | 4 | 5 | 6,
-  semitoneOffset: number
+  semitoneOffset: TuningOffset
 ): TargetNoteItem[] {
   const strings: (1 | 2 | 3 | 4 | 5 | 6)[] =
     stringFilter === 0 ? [1, 2, 3, 4, 5, 6] : [stringFilter];
@@ -118,6 +120,7 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
   onSessionSaved,
 }) => {
   const preset = INSTRUMENT_PRESETS[settings.guitarType];
+  const tuning = getEffectiveTuning(settings);
   const [mode, setMode] = useState<TrainerMode>('find');
   const [scope, setScope] = useState<NoteScope>('pos1_nat');
   const [stringFilter, setStringFilter] = useState<0 | 1 | 2 | 3 | 4 | 5 | 6>(0);
@@ -147,10 +150,12 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
   const cooldownUntilRef = useRef<number>(0);
   const roundStartRef = useRef<number>(0);
   const nextTimerRef = useRef<number | null>(null);
+  /** На этот вопрос уже отвечали неверно: чистым он не считается */
+  const guessedWrongRef = useRef(false);
 
   const pool = useMemo(
-    () => buildNotePool(scope, stringFilter, preset.tuningOffset),
-    [scope, stringFilter, preset.tuningOffset]
+    () => buildNotePool(scope, stringFilter, tuning),
+    [scope, stringFilter, tuning]
   );
 
   useEffect(() => {
@@ -160,12 +165,14 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
   }, []);
 
   useEffect(() => {
+    if (nextTimerRef.current !== null) window.clearTimeout(nextTimerRef.current);
+    nextTimerRef.current = null;
     setRunning(false);
     setTarget(null);
     setFinished(false);
     setRevealed(false);
     setJustSolved(false);
-  }, [mode, scope, stringFilter, settings.guitarType]);
+  }, [mode, scope, stringFilter, tuning]);
 
   // Update explored note live when user plucks guitar in Explore mode
   useEffect(() => {
@@ -174,17 +181,18 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
       frame.midi,
       exploredPos,
       preset.fretCount,
-      preset.tuningOffset
+      tuning
     );
     if (pos) {
       setExploredPos(pos);
     }
-  }, [mode, frame.midi, preset.fretCount, preset.tuningOffset]);
+  }, [mode, frame.midi, preset.fretCount, tuning]);
 
   const startRound = () => {
     if (!connected && mode === 'find') onConnect();
     if (nextTimerRef.current !== null) window.clearTimeout(nextTimerRef.current);
     const first = pickRandomNote(pool);
+    guessedWrongRef.current = false;
     roundStartRef.current = performance.now();
     holdStartRef.current = null;
     cooldownUntilRef.current = performance.now() + 350;
@@ -205,7 +213,7 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
       first.fret,
       settings.referenceVolume * 0.75,
       preset.synthTimbre,
-      preset.tuningOffset
+      tuning
     );
   };
 
@@ -263,10 +271,10 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
         nextTarget.fret,
         settings.referenceVolume * 0.75,
         preset.synthTimbre,
-        preset.tuningOffset
+        tuning
       );
     },
-    [questionIdx, pool, settings.referenceVolume, preset.synthTimbre, preset.tuningOffset, finishRound]
+    [questionIdx, pool, settings.referenceVolume, preset.synthTimbre, tuning, finishRound]
   );
 
   const markSolved = useCallback(() => {
@@ -279,8 +287,10 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
     playSuccessPing(settings.referenceVolume * 0.6);
 
     const nextScore = score + 1;
-    const nextClean = cleanCount + (revealed ? 0 : 1);
-    const nextStreak = revealed ? 0 : streak + 1;
+    const helped = revealed || guessedWrongRef.current;
+    guessedWrongRef.current = false;
+    const nextClean = cleanCount + (helped ? 0 : 1);
+    const nextStreak = helped ? 0 : streak + 1;
     setScore(nextScore);
     setCleanCount(nextClean);
     setStreak(nextStreak);
@@ -334,7 +344,7 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
       return;
     }
     if (!running || !target || justSolved) return;
-    const clickedMidi = fretToMidi(s, fret, preset.tuningOffset);
+    const clickedMidi = fretToMidi(s, fret, tuning);
     if (clickedMidi === target.midi) {
       markSolved();
     }
@@ -346,6 +356,7 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
     if (noteLetter === target.note) {
       markSolved();
     } else {
+      guessedWrongRef.current = true;
       setWrongQuizBtn(noteLetter);
       setStreak(0);
       window.setTimeout(() => setWrongQuizBtn(null), 500);
@@ -353,11 +364,11 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
   };
 
   // Explore mode computed values
-  const exploredMidi = fretToMidi(exploredPos.string, exploredPos.fret, preset.tuningOffset);
+  const exploredMidi = fretToMidi(exploredPos.string, exploredPos.fret, tuning);
   const exploredInfo = midiToNoteInfo(exploredMidi);
   const samePitchPositions = useMemo(
-    () => findPositionsForMidi(exploredMidi, preset.fretCount, preset.tuningOffset),
-    [exploredMidi, preset.fretCount, preset.tuningOffset]
+    () => findPositionsForMidi(exploredMidi, preset.fretCount, tuning),
+    [exploredMidi, preset.fretCount, tuning]
   );
 
   const exploreMarkers: NoteStep[] = useMemo(() => {
@@ -385,9 +396,9 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
       frame.midi,
       targetStepForBoard,
       preset.fretCount,
-      preset.tuningOffset
+      tuning
     );
-  }, [frame.midi, targetStepForBoard, preset.fretCount, preset.tuningOffset]);
+  }, [frame.midi, targetStepForBoard, preset.fretCount, tuning]);
 
   const quizNoteButtons =
     scope === 'pos1_nat' || scope === 'frets5_nat'
@@ -515,7 +526,7 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
                     exploredPos.fret,
                     settings.referenceVolume,
                     preset.synthTimbre,
-                    preset.tuningOffset
+                    tuning
                   )
                 }
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"
@@ -542,7 +553,7 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
                       p.fret,
                       settings.referenceVolume,
                       preset.synthTimbre,
-                      preset.tuningOffset
+                      tuning
                     );
                   }}
                   className={`rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer transition ${
@@ -601,7 +612,7 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
                       target.fret,
                       settings.referenceVolume,
                       preset.synthTimbre,
-                      preset.tuningOffset
+                      tuning
                     )
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-1 font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
@@ -720,7 +731,7 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
         onFretClick={handleFretClick}
         previewVolume={settings.referenceVolume}
         synthTimbre={preset.synthTimbre}
-        semitoneOffset={preset.tuningOffset}
+        semitoneOffset={tuning}
       />
     </div>
   );

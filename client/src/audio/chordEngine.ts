@@ -1,4 +1,5 @@
-import { NOTE_NAMES } from './musicTheory';
+import { buildChordDef } from './chordShapes';
+import { NOTE_NAMES, fretToMidi, type TuningOffset } from './musicTheory';
 
 export interface ChordFretFinger {
   string: 1 | 2 | 3 | 4 | 5 | 6;
@@ -268,6 +269,13 @@ export const CHORD_LIBRARY: GuitarChordDef[] = [
   },
 ];
 
+/** Аппликатура по имени: сначала библиотека, затем открытые формы и баррэ. null — аккорд неизвестен. */
+export function findChordDef(name: string): GuitarChordDef | null {
+  const built = buildChordDef(name);
+  if (!built) return null;
+  return CHORD_LIBRARY.find((c) => c.name === built.name) ?? built;
+}
+
 export const CHORD_PROGRESSIONS: {
   id: string;
   name: string;
@@ -406,8 +414,17 @@ export function extractGuitarChroma(
  */
 export function transposeChordDef(
   chord: GuitarChordDef,
-  semitoneOffset = 0
+  tuning: TuningOffset = 0
 ): GuitarChordDef & { shapeName: string } {
+  if (typeof tuning !== 'number') {
+    // В Drop D / Open G та же аппликатура звучит иначе: берём ноты, которые реально прозвучат
+    const named = transposeChordDef(chord, tuning.base);
+    const sounding = chord.fingering
+      .filter((f) => f.fret >= 0)
+      .map((f) => fretToMidi(f.string, f.fret, tuning) % 12);
+    return { ...named, pitchClasses: [...new Set(sounding)] };
+  }
+  const semitoneOffset = tuning;
   if (semitoneOffset === 0) {
     return { ...chord, shapeName: chord.name };
   }
@@ -428,9 +445,19 @@ export function transposeChordDef(
   };
 }
 
+/** Похоже ли звучание на любой аккорд библиотеки (каподастр и строй здесь не важны) */
+export function looksLikeChord(chroma: number[]): boolean {
+  const strong = chroma.filter((v) => v >= 0.24).length;
+  if (strong < 2) return false;
+  for (let shift = 0; shift < 12; shift++) {
+    if (analyzeChroma(chroma, shift).confidence >= 0.62) return true;
+  }
+  return false;
+}
+
 export function analyzeChroma(
   chroma: number[],
-  semitoneOffset = 0
+  tuning: TuningOffset = 0
 ): ChordDetectionResult {
   const energy = chroma.reduce((a, b) => a + b, 0);
 
@@ -487,7 +514,7 @@ export function analyzeChroma(
   let bestName: string | null = null;
   let bestScore = 0;
   for (const rawChord of CHORD_LIBRARY) {
-    const ch = transposeChordDef(rawChord, semitoneOffset);
+    const ch = transposeChordDef(rawChord, tuning);
     const { score } = scoreForChord(ch);
     if (score > bestScore) {
       bestScore = score;

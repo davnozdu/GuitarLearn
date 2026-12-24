@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { UserSettings } from '../../../shared/types';
 import {
   GuitarAudioEngine,
+  StartCancelledError,
   type AudioDeviceOption,
   type PitchFrame,
 } from './pitchEngine';
@@ -17,14 +18,16 @@ const EMPTY_FRAME: PitchFrame = {
   cents: 0,
   buzzing: false,
   chroma: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  detectedChord: null,
-  chordConfidence: 0,
+  onsetId: 0,
+  struckMidi: null,
   waveform: new Array<number>(48).fill(0),
   timestamp: 0,
 };
 
 export function useAudioEngine(settings: UserSettings) {
   const engineRef = useRef<GuitarAudioEngine | null>(null);
+  const startingRef = useRef(false);
+  const attemptRef = useRef(0);
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,8 +64,23 @@ export function useAudioEngine(settings: UserSettings) {
   ]);
 
   useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.onInputLost = () => {
+      setConnected(false);
+      setIsRecording(false);
+      setRawAudioVerified(null);
+      setFrame(EMPTY_FRAME);
+      setError('Аудиовход отключился. Проверьте микрофон или USB-карту и включите его снова.');
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') engine.resumeIfSuspended();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
-      engineRef.current?.stop();
+      document.removeEventListener('visibilitychange', onVisible);
+      engine.onInputLost = null;
+      engine.stop();
     };
   }, []);
 
@@ -70,6 +88,10 @@ export function useAudioEngine(settings: UserSettings) {
     async (deviceId?: string) => {
       const engine = engineRef.current;
       if (!engine) return;
+      // Обычное «включить» при уже работающем или включающемся входе ничего не перезапускает
+      if (deviceId === undefined && (engine.isRunning() || startingRef.current)) return;
+      startingRef.current = true;
+      const attempt = ++attemptRef.current;
       setConnecting(true);
       setError(null);
       try {
@@ -78,6 +100,7 @@ export function useAudioEngine(settings: UserSettings) {
           (nextFrame) => setFrame(nextFrame),
           targetId || undefined
         );
+        if (attempt !== attemptRef.current) return;
         setDevices(foundDevices);
         if (deviceId !== undefined) {
           setSelectedDeviceId(deviceId);
@@ -85,6 +108,7 @@ export function useAudioEngine(settings: UserSettings) {
         setRawAudioVerified(engine.isBrowserNoiseSuppressionOff());
         setConnected(true);
       } catch (err) {
+        if (err instanceof StartCancelledError || attempt !== attemptRef.current) return;
         setConnected(false);
         setError(
           err instanceof Error
@@ -92,13 +116,19 @@ export function useAudioEngine(settings: UserSettings) {
             : 'Не удалось подключить микрофон или аудиоинтерфейс.'
         );
       } finally {
-        setConnecting(false);
+        if (attempt === attemptRef.current) {
+          startingRef.current = false;
+          setConnecting(false);
+        }
       }
     },
     [selectedDeviceId]
   );
 
   const stop = useCallback(() => {
+    attemptRef.current += 1;
+    startingRef.current = false;
+    setConnecting(false);
     engineRef.current?.stop();
     setConnected(false);
     setIsRecording(false);
@@ -110,6 +140,8 @@ export function useAudioEngine(settings: UserSettings) {
     async (deviceId: string) => {
       setSelectedDeviceId(deviceId);
       if (connected) {
+        // Смена входа обрывает текущую запись
+        setIsRecording(false);
         await start(deviceId);
       }
     },

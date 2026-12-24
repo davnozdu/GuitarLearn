@@ -1,5 +1,15 @@
 export type GuitarType = 'acoustic' | 'classical' | 'guitalele' | 'electric';
 export type TuningPresetId = 'standard' | 'drop_d' | 'eb_standard' | 'open_g';
+
+export type StringNumber = 1 | 2 | 3 | 4 | 5 | 6;
+
+/** Поправка каждой струны в полутонах относительно E2–A2–D3–G3–B3–E4 */
+export const TUNING_STRING_OFFSETS: Record<TuningPresetId, Record<StringNumber, number>> = {
+  standard: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
+  drop_d: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: -2 },
+  eb_standard: { 1: -1, 2: -1, 3: -1, 4: -1, 5: -1, 6: -1 },
+  open_g: { 1: -2, 2: 0, 3: 0, 4: 0, 5: -2, 6: -2 },
+};
 export type InputChannelMode = 'mix' | 'left' | 'right';
 export type AmpTone = 'clean' | 'crunch';
 export type RightHandAction = 'p' | 'i' | 'm' | 'a' | 'down' | 'up';

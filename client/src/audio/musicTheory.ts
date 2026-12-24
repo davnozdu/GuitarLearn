@@ -1,4 +1,4 @@
-import type { TuningPresetId } from '../../../shared/types';
+import { TUNING_STRING_OFFSETS, type TuningPresetId } from '../../../shared/types';
 
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 
@@ -19,7 +19,7 @@ export const TUNING_PRESETS: Record<TuningPresetId, TuningPresetMeta> = {
     label: 'Стандарт (E–A–D–G–B–E)',
     shortLabel: 'Стандарт',
     description: 'Классический стандартный строй для 95% песен.',
-    stringOffsets: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
+    stringOffsets: TUNING_STRING_OFFSETS.standard,
     uniformShift: 0,
   },
   drop_d: {
@@ -27,7 +27,7 @@ export const TUNING_PRESETS: Record<TuningPresetId, TuningPresetMeta> = {
     label: 'Drop D (D–A–D–G–B–E)',
     shortLabel: 'Drop D',
     description: '6-я струна опущена на тон до Ре — рок-риффы играются одним пальцем!',
-    stringOffsets: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: -2 },
+    stringOffsets: TUNING_STRING_OFFSETS.drop_d,
     uniformShift: 0,
   },
   eb_standard: {
@@ -35,7 +35,7 @@ export const TUNING_PRESETS: Record<TuningPresetId, TuningPresetMeta> = {
     label: 'На полтона ниже (Eb)',
     shortLabel: 'Eb (−1)',
     description: 'Все струны на 1 полутон ниже — мягче зажимать и удобно петь.',
-    stringOffsets: { 1: -1, 2: -1, 3: -1, 4: -1, 5: -1, 6: -1 },
+    stringOffsets: TUNING_STRING_OFFSETS.eb_standard,
     uniformShift: -1,
   },
   open_g: {
@@ -43,10 +43,29 @@ export const TUNING_PRESETS: Record<TuningPresetId, TuningPresetMeta> = {
     label: 'Open G (D–G–D–G–B–D)',
     shortLabel: 'Open G',
     description: 'Открытый Соль-мажор для блюза, слайда и рок-н-ролла.',
-    stringOffsets: { 1: -2, 2: 0, 3: 0, 4: 0, 5: -2, 6: -2 },
+    stringOffsets: TUNING_STRING_OFFSETS.open_g,
     uniformShift: 0,
   },
 };
+
+/**
+ * Сдвиг строя относительно E2–A2–D3–G3–B3–E4: число полутонов для всех струн
+ * либо общий сдвиг плюс поправка каждой струны (Drop D, Open G).
+ */
+export type TuningOffset =
+  | number
+  | { base: number; perString: Record<1 | 2 | 3 | 4 | 5 | 6, number> };
+
+export function stringShift(offset: TuningOffset, stringNumber: number): number {
+  return typeof offset === 'number'
+    ? offset
+    : offset.base + (offset.perString[stringNumber as 1 | 2 | 3 | 4 | 5 | 6] ?? 0);
+}
+
+/** Общий сдвиг без поправок отдельных струн: для названий аккордов и аккомпанемента */
+export function baseShift(offset: TuningOffset): number {
+  return typeof offset === 'number' ? offset : offset.base;
+}
 
 export const NOTE_NAMES_RU: Record<string, string> = {
   C: 'До',
@@ -143,19 +162,19 @@ export function getStringsForOffset(
 export function fretToMidi(
   stringNumber: number,
   fret: number,
-  semitoneOffset = 0
+  tuning: TuningOffset = 0
 ): number {
   const open = STRING_BY_NUMBER[stringNumber];
-  if (!open) return 40 + semitoneOffset;
-  return open.midi + semitoneOffset + fret;
+  if (!open) return 40 + baseShift(tuning);
+  return open.midi + stringShift(tuning, stringNumber) + fret;
 }
 
 export function fretToNoteName(
   stringNumber: number,
   fret: number,
-  semitoneOffset = 0
+  tuning: TuningOffset = 0
 ): string {
-  return midiToNoteInfo(fretToMidi(stringNumber, fret, semitoneOffset)).fullName;
+  return midiToNoteInfo(fretToMidi(stringNumber, fret, tuning)).fullName;
 }
 
 export function centsBetweenFrequencies(measuredFreq: number, targetFreq: number): number {
@@ -170,11 +189,11 @@ export interface FretPosition {
 export function findPositionsForMidi(
   midi: number,
   maxFret = 12,
-  semitoneOffset = 0
+  tuning: TuningOffset = 0
 ): FretPosition[] {
   const positions: FretPosition[] = [];
   for (const s of STANDARD_STRINGS) {
-    const fret = midi - (s.midi + semitoneOffset);
+    const fret = midi - (s.midi + stringShift(tuning, s.stringNumber));
     if (fret >= 0 && fret <= maxFret) {
       positions.push({ string: s.stringNumber, fret });
     }
@@ -186,9 +205,9 @@ export function pickBestPositionForMidi(
   midi: number,
   preferredTarget?: { string: number; fret: number } | null,
   maxFret = 12,
-  semitoneOffset = 0
+  tuning: TuningOffset = 0
 ): FretPosition | null {
-  const candidates = findPositionsForMidi(midi, maxFret, semitoneOffset);
+  const candidates = findPositionsForMidi(midi, maxFret, tuning);
   if (candidates.length === 0) return null;
 
   if (preferredTarget) {
