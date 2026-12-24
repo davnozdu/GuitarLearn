@@ -1,4 +1,52 @@
+import type { TuningPresetId } from '../../../shared/types';
+
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
+
+export interface TuningPresetMeta {
+  id: TuningPresetId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  /** Semitone shift per string (1..6) relative to Standard E2-A2-D3-G3-B3-E4 */
+  stringOffsets: Record<1 | 2 | 3 | 4 | 5 | 6, number>;
+  /** Uniform semitone shift (non-zero only for uniform tunings like Eb) */
+  uniformShift: number;
+}
+
+export const TUNING_PRESETS: Record<TuningPresetId, TuningPresetMeta> = {
+  standard: {
+    id: 'standard',
+    label: 'Стандарт (E–A–D–G–B–E)',
+    shortLabel: 'Стандарт',
+    description: 'Классический стандартный строй для 95% песен.',
+    stringOffsets: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 },
+    uniformShift: 0,
+  },
+  drop_d: {
+    id: 'drop_d',
+    label: 'Drop D (D–A–D–G–B–E)',
+    shortLabel: 'Drop D',
+    description: '6-я струна опущена на тон до Ре — рок-риффы играются одним пальцем!',
+    stringOffsets: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: -2 },
+    uniformShift: 0,
+  },
+  eb_standard: {
+    id: 'eb_standard',
+    label: 'На полтона ниже (Eb)',
+    shortLabel: 'Eb (−1)',
+    description: 'Все струны на 1 полутон ниже — мягче зажимать и удобно петь.',
+    stringOffsets: { 1: -1, 2: -1, 3: -1, 4: -1, 5: -1, 6: -1 },
+    uniformShift: -1,
+  },
+  open_g: {
+    id: 'open_g',
+    label: 'Open G (D–G–D–G–B–D)',
+    shortLabel: 'Open G',
+    description: 'Открытый Соль-мажор для блюза, слайда и рок-н-ролла.',
+    stringOffsets: { 1: -2, 2: 0, 3: 0, 4: 0, 5: -2, 6: -2 },
+    uniformShift: 0,
+  },
+};
 
 export const NOTE_NAMES_RU: Record<string, string> = {
   C: 'До',
@@ -68,13 +116,19 @@ export function midiToNoteInfo(midi: number): {
 }
 
 /**
- * Returns the 6 open-string definitions shifted by semitoneOffset
- * (0 = Standard Guitar E2–E4, +5 = Guitalele A2–D3–G3–C4–E4–A4)
+ * Returns the 6 open-string definitions shifted by semitoneOffset (e.g. +5 Guitalele, +capo)
+ * and optional alternative tuning preset (Drop D, Eb, Open G).
  */
-export function getStringsForOffset(semitoneOffset = 0): GuitarStringDef[] {
-  if (semitoneOffset === 0) return STANDARD_STRINGS;
+export function getStringsForOffset(
+  semitoneOffset = 0,
+  tuningPreset: TuningPresetId = 'standard'
+): GuitarStringDef[] {
+  const presetMeta = TUNING_PRESETS[tuningPreset] ?? TUNING_PRESETS.standard;
   return STANDARD_STRINGS.map((s) => {
-    const midi = s.midi + semitoneOffset;
+    const perStringShift = presetMeta.stringOffsets[s.stringNumber] ?? 0;
+    const totalShift = semitoneOffset + perStringShift;
+    if (totalShift === 0) return s;
+    const midi = s.midi + totalShift;
     const info = midiToNoteInfo(midi);
     return {
       ...s,

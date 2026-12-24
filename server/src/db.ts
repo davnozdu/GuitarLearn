@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_SETTINGS,
   type AiProviderPreset,
+  type ChordSong,
   type CreateSessionPayload,
   type DiaryEntry,
   type DiaryMood,
@@ -129,6 +130,20 @@ export class GuitarDb {
 
       CREATE INDEX IF NOT EXISTS idx_diary_created_at
         ON diary_entries (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS chord_songs (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        artist TEXT NOT NULL DEFAULT '',
+        bpm INTEGER NOT NULL DEFAULT 84,
+        capo INTEGER NOT NULL DEFAULT 0,
+        strumming_pattern TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_chord_songs_created_at
+        ON chord_songs (created_at DESC);
     `);
   }
 
@@ -628,6 +643,76 @@ export class GuitarDb {
 
   deleteDiaryEntry(id: string): boolean {
     const res = this.db.prepare('DELETE FROM diary_entries WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  // ---- Karaoke Chord Songs (Lyrics + Chords) ----
+  listChordSongs(): ChordSong[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, title, artist, bpm, capo, strumming_pattern, content, created_at
+         FROM chord_songs
+         ORDER BY created_at DESC`
+      )
+      .all() as {
+      id: string;
+      title: string;
+      artist: string;
+      bpm: number;
+      capo: number;
+      strumming_pattern: string;
+      content: string;
+      created_at: string;
+    }[];
+
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      artist: r.artist,
+      bpm: r.bpm,
+      capo: r.capo,
+      strummingPattern: r.strumming_pattern,
+      content: r.content,
+      isBuiltin: false,
+      createdAt: r.created_at,
+    }));
+  }
+
+  createChordSong(input: {
+    title: string;
+    artist: string;
+    bpm: number;
+    capo: number;
+    strummingPattern: string;
+    content: string;
+  }): ChordSong {
+    const id = `ksong-${crypto.randomUUID()}`;
+    const createdAt = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO chord_songs (id, title, artist, bpm, capo, strumming_pattern, content, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.title,
+        input.artist,
+        input.bpm,
+        input.capo,
+        input.strummingPattern,
+        input.content,
+        createdAt
+      );
+    return {
+      id,
+      ...input,
+      isBuiltin: false,
+      createdAt,
+    };
+  }
+
+  deleteChordSong(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM chord_songs WHERE id = ?').run(id);
     return Number(res.changes) > 0;
   }
 }

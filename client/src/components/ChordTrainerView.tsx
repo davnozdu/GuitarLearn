@@ -29,6 +29,7 @@ import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { playFretNote, playMetronomeClick, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
 import { ChordBox } from './ChordBox';
+import { StrumTrainerPanel } from './StrumTrainerPanel';
 import { api } from '../api/client';
 
 interface ChordTrainerViewProps {
@@ -39,7 +40,7 @@ interface ChordTrainerViewProps {
   onSessionSaved: () => void;
 }
 
-type ChordMode = 'strum' | 'arpeggio' | 'progression';
+type ChordMode = 'strum' | 'arpeggio' | 'progression' | 'righthand';
 
 export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
   frame,
@@ -313,6 +314,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
           {(
             [
               ['strum', 'Бой (Хромаграмма)'],
+              ['righthand', 'Ритм боя (↓ ↑)'],
               ['arpeggio', 'Проверка перебором'],
               ['progression', 'Смена аккордов'],
             ] as [ChordMode, string][]
@@ -457,6 +459,18 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Right-Hand Strumming Rhythm Trainer (4th tab inside Chord Trainer!) */}
+      {mode === 'righthand' && (
+        <StrumTrainerPanel
+          chord={activeChord}
+          frame={frame}
+          connected={connected}
+          settings={settings}
+          effectiveOffset={preset.tuningOffset + (settings.capoFret || 0)}
+          onConnect={onConnect}
+        />
       )}
 
       {/* Active Chord Info + Real-Time Chromagram */}

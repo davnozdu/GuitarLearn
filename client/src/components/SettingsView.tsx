@@ -16,9 +16,11 @@ import type {
   AiProviderPreset,
   GuitarType,
   ServerInfo,
+  TuningPresetId,
   UserSettings,
 } from '../../../shared/types';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { TUNING_PRESETS } from '../audio/musicTheory';
 import { api } from '../api/client';
 
 const AI_PRESETS: Record<
@@ -286,6 +288,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Строй: {activePreset.tuningLabel}
             </div>
             <p>{activePreset.description}</p>
+          </div>
+        </div>
+
+        {/* Capo & Alternative Tunings */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1.5">
+            <div className="text-xs font-semibold text-slate-300">
+              Каподастр (Capo 0–7 лад)
+            </div>
+            <select
+              value={settings.capoFret || 0}
+              onChange={(e) => onUpdateSettings({ capoFret: Number(e.target.value) })}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white font-semibold"
+            >
+              <option value={0}>Без каподастра (0)</option>
+              {[1, 2, 3, 4, 5, 6, 7].map((f) => (
+                <option key={f} value={f}>
+                  Каподастр на {f}-м ладу (+{f} полутонов)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1.5">
+            <div className="text-xs font-semibold text-slate-300">
+              Альтернативный строй (для тюнера)
+            </div>
+            <select
+              value={settings.tuningPreset || 'standard'}
+              onChange={(e) =>
+                onUpdateSettings({ tuningPreset: e.target.value as TuningPresetId })
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white font-semibold"
+            >
+              {(Object.keys(TUNING_PRESETS) as TuningPresetId[]).map((id) => (
+                <option key={id} value={id}>
+                  {TUNING_PRESETS[id].label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

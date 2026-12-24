@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Volume2, CheckCircle2 } from 'lucide-react';
+import type { TuningPresetId } from '../../../shared/types';
 import {
   getStringsForOffset,
   centsBetweenFrequencies,
@@ -16,6 +17,7 @@ interface TunerViewProps {
   referenceVolume: number;
   synthTimbre: SynthTimbre;
   semitoneOffset?: number;
+  tuningPreset?: TuningPresetId;
   tuningLabel?: string;
   onOpenGuidedWizard?: () => void;
 }
@@ -27,13 +29,14 @@ export const TunerView: React.FC<TunerViewProps> = ({
   referenceVolume,
   synthTimbre,
   semitoneOffset = 0,
+  tuningPreset = 'standard',
   tuningLabel = 'E–A–D–G–B–e (стандарт)',
   onOpenGuidedWizard,
 }) => {
   const [lockedString, setLockedString] = useState<number | null>(null);
   const strings = useMemo(
-    () => getStringsForOffset(semitoneOffset),
-    [semitoneOffset]
+    () => getStringsForOffset(semitoneOffset, tuningPreset),
+    [semitoneOffset, tuningPreset]
   );
 
   const activeString: GuitarStringDef | null = useMemo(() => {

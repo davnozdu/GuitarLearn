@@ -17,10 +17,12 @@ import {
   Music2,
   Map as MapIcon,
   Gamepad2,
+  Mic2,
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
   type AuthStatus,
+  type ChordSong,
   type DiaryEntry,
   type GuitarType,
   type Lesson,
@@ -32,8 +34,10 @@ import {
 import { api } from './api/client';
 import { useAudioEngine } from './audio/useAudioEngine';
 import { INSTRUMENT_PRESETS } from './audio/instrumentPresets';
+import { TUNING_PRESETS } from './audio/musicTheory';
 import { BUILTIN_LESSONS } from './data/curriculum';
 import { STARTER_SONGBOOK } from './data/songbook';
+import { BUILTIN_KARAOKE_SONGS } from './data/karaokeSongs';
 import { AudioBar } from './components/AudioBar';
 import { TunerView } from './components/TunerView';
 import { MetronomeView } from './components/MetronomeView';
@@ -48,6 +52,7 @@ import { ArcadeGamesView } from './components/ArcadeGamesView';
 import { AnimatedCoach } from './components/AnimatedCoach';
 import { ProgressView } from './components/ProgressView';
 import { SongsView } from './components/SongsView';
+import { KaraokeView } from './components/KaraokeView';
 import { SettingsView } from './components/SettingsView';
 import { PrePracticeTunerModal } from './components/PrePracticeTunerModal';
 import { AuthGate } from './components/AuthGate';
@@ -61,6 +66,7 @@ type TabId =
   | 'ear'
   | 'arcade'
   | 'songs'
+  | 'karaoke'
   | 'tuner'
   | 'metronome'
   | 'freeplay'
@@ -104,7 +110,17 @@ const TOOLS_SUBTABS: {
 }[] = [
   { id: 'tuner', label: 'Тюнер', hint: 'Настройка всех 6 струн', icon: Gauge },
   { id: 'metronome', label: 'Метроном и грувы', hint: 'Ритм и барабаны', icon: Timer },
-  { id: 'freeplay', label: 'Свободная игра', hint: 'Гаммы, осциллограф и запись', icon: Waves },
+  { id: 'freeplay', label: 'Свободная игра', hint: 'Гаммы, лупер, осциллограф и запись', icon: Waves },
+];
+
+const SONGS_SUBTABS: {
+  id: TabId;
+  label: string;
+  hint: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'karaoke', label: 'Караоке с аккордами', hint: 'Текст, аккорды, автопрокрутка и транспозер', icon: Mic2 },
+  { id: 'songs', label: 'Мелодии, табы и MIDI', hint: '44 мелодии, конвертер MIDI/нот и Guitar Pro', icon: Music },
 ];
 
 function getSectionForTab(tab: TabId): SectionId {
@@ -120,7 +136,7 @@ function getSectionForTab(tab: TabId): SectionId {
     return 'learn';
   }
   if (tab === 'tuner' || tab === 'metronome' || tab === 'freeplay') return 'tools';
-  if (tab === 'songs') return 'songs';
+  if (tab === 'songs' || tab === 'karaoke') return 'songs';
   if (tab === 'progress') return 'progress';
   return 'settings';
 }
@@ -133,6 +149,7 @@ export function App() {
   const [recordings, setRecordings] = useState<RecordingItem[]>([]);
   const [diaryEntries, setDiaryEntries] = useState<DiaryEntry[]>([]);
   const [customSongs, setCustomSongs] = useState<Lesson[]>([]);
+  const [customChordSongs, setCustomChordSongs] = useState<ChordSong[]>([]);
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [targetLessonId, setTargetLessonId] = useState<string | null>(null);
   const [quick10Trigger, setQuick10Trigger] = useState(0);
@@ -147,6 +164,7 @@ export function App() {
   const pendingStartActionRef = useRef<(() => void) | null>(null);
   const lastLearnTabRef = useRef<TabId>('journey');
   const lastToolsTabRef = useRef<TabId>('tuner');
+  const lastSongsTabRef = useRef<TabId>('karaoke');
 
   const audio = useAudioEngine(settings);
 
@@ -154,6 +172,7 @@ export function App() {
     const sec = getSectionForTab(tab);
     if (sec === 'learn') lastLearnTabRef.current = tab;
     if (sec === 'tools') lastToolsTabRef.current = tab;
+    if (sec === 'songs') lastSongsTabRef.current = tab;
     setActiveTab(tab);
   }, []);
 
@@ -163,7 +182,7 @@ export function App() {
     } else if (sec === 'tools') {
       setActiveTab(lastToolsTabRef.current);
     } else if (sec === 'songs') {
-      setActiveTab('songs');
+      setActiveTab(lastSongsTabRef.current);
     } else {
       setActiveTab('progress');
     }
@@ -171,13 +190,14 @@ export function App() {
 
   const refreshData = useCallback(async () => {
     try {
-      const [s, st, recs, songs, info, diary] = await Promise.all([
+      const [s, st, recs, songs, info, diary, kSongs] = await Promise.all([
         api.getSettings(),
         api.getStats(),
         api.listRecordings(),
         api.listCustomSongs(),
         api.getServerInfo(),
         api.listDiary().catch(() => [] as DiaryEntry[]),
+        api.listChordSongs().catch(() => [] as ChordSong[]),
       ]);
       setSettings(s);
       setStats(st);
@@ -185,6 +205,7 @@ export function App() {
       setCustomSongs(songs);
       setServerInfo(info);
       setDiaryEntries(diary);
+      setCustomChordSongs(kSongs);
     } catch (err) {
       console.error('Failed to load initial data from server:', err);
     }
@@ -239,8 +260,19 @@ export function App() {
   );
 
   const activePreset = INSTRUMENT_PRESETS[settings.guitarType];
+  const activeTuningMeta = TUNING_PRESETS[settings.tuningPreset || 'standard'] ?? TUNING_PRESETS.standard;
+  const effectiveOffset = activePreset.tuningOffset + (settings.capoFret || 0) + activeTuningMeta.uniformShift;
+  const effectiveTuningLabel = [
+    settings.tuningPreset && settings.tuningPreset !== 'standard'
+      ? activeTuningMeta.shortLabel
+      : activePreset.tuningLabel,
+    settings.capoFret > 0 ? `Капо ${settings.capoFret}` : '',
+  ]
+    .filter(Boolean)
+    .join(' • ');
   const activeSection = getSectionForTab(activeTab);
-  const isPlayingScreen = activeSection === 'learn' || activeSection === 'tools';
+  const isPlayingScreen =
+    activeSection === 'learn' || activeSection === 'tools' || activeTab === 'karaoke';
 
   const markTunedAndResume = useCallback(() => {
     setIsGuitarTuned(true);
@@ -313,7 +345,9 @@ export function App() {
       ? LEARN_SUBTABS
       : activeSection === 'tools'
         ? TOOLS_SUBTABS
-        : null;
+        : activeSection === 'songs'
+          ? SONGS_SUBTABS
+          : null;
 
   return (
     <div className="min-h-screen flex flex-col pb-20 md:pb-0">
@@ -363,7 +397,7 @@ export function App() {
                           : 'bg-slate-800 text-slate-400'
                       }`}
                     >
-                      {STARTER_SONGBOOK.length + customSongs.length}
+                      {STARTER_SONGBOOK.length + customSongs.length + BUILTIN_KARAOKE_SONGS.length + customChordSongs.length}
                     </span>
                   )}
                 </button>
@@ -547,8 +581,9 @@ export function App() {
             onConnect={() => void audio.start()}
             referenceVolume={settings.referenceVolume}
             synthTimbre={activePreset.synthTimbre}
-            semitoneOffset={activePreset.tuningOffset}
-            tuningLabel={activePreset.tuningLabel}
+            semitoneOffset={activePreset.tuningOffset + (settings.capoFret || 0)}
+            tuningPreset={settings.tuningPreset || 'standard'}
+            tuningLabel={effectiveTuningLabel}
             onOpenGuidedWizard={handleOpenTuneWizard}
           />
         )}
@@ -563,6 +598,18 @@ export function App() {
             onStartRecording={audio.startRecording}
             onStopRecording={audio.stopRecording}
             onRecordingSaved={() => void refreshData()}
+          />
+        )}
+
+        {activeTab === 'karaoke' && (
+          <KaraokeView
+            customChordSongs={customChordSongs}
+            frame={audio.frame}
+            connected={audio.connected}
+            settings={settings}
+            effectiveOffset={effectiveOffset}
+            onConnect={() => void audio.start()}
+            onSongsChanged={() => void refreshData()}
           />
         )}
 
@@ -643,8 +690,9 @@ export function App() {
         connected={audio.connected}
         referenceVolume={settings.referenceVolume}
         synthTimbre={activePreset.synthTimbre}
-        semitoneOffset={activePreset.tuningOffset}
-        tuningLabel={activePreset.tuningLabel}
+        semitoneOffset={activePreset.tuningOffset + (settings.capoFret || 0)}
+        tuningPreset={settings.tuningPreset || 'standard'}
+        tuningLabel={effectiveTuningLabel}
         onConnect={() => void audio.start()}
         onComplete={markTunedAndResume}
         onSkip={markTunedAndResume}

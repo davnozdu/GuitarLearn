@@ -1,10 +1,21 @@
-import React, { useMemo, useState } from 'react';
-import { CircleDot, Square, CheckCircle2, Activity } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CircleDot,
+  Square,
+  CheckCircle2,
+  Activity,
+  Repeat,
+  Play,
+  Trash2,
+  Volume2,
+} from 'lucide-react';
 import type { UserSettings } from '../../../shared/types';
 import { pickBestPositionForMidi } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { SCALE_OVERLAYS } from '../data/curriculum';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { GrooveBackingPlayer } from '../audio/drumGrooves';
+import { LooperPlayer } from '../audio/looperEngine';
 import { Fretboard } from './Fretboard';
 import { api } from '../api/client';
 
@@ -32,6 +43,120 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
   const [scaleId, setScaleId] = useState('a-minor-pent');
   const [noteTitle, setNoteTitle] = useState('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
+  // Looper Pedal State (Jam over your own 2-bar or 4-bar chord loop!)
+  const [loopBars, setLoopBars] = useState<2 | 4>(2);
+  const [loopBpm, setLoopBpm] = useState(84);
+  const [loopState, setLoopState] = useState<'idle' | 'countin' | 'recording' | 'playing' | 'stopped'>('idle');
+  const [loopCountIn, setLoopCountIn] = useState(0);
+  const [loopDurationSec, setLoopDurationSec] = useState(0);
+  const [loopVolume, setLoopVolume] = useState(0.75);
+  const looperRef = useRef<LooperPlayer | null>(null);
+  const loopGrooveRef = useRef<GrooveBackingPlayer | null>(null);
+  const loopTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    looperRef.current = new LooperPlayer();
+    return () => {
+      loopTimersRef.current.forEach((t) => window.clearTimeout(t));
+      loopGrooveRef.current?.dispose();
+      looperRef.current?.dispose();
+    };
+  }, []);
+
+  const clearLoopTimers = () => {
+    loopTimersRef.current.forEach((t) => window.clearTimeout(t));
+    loopTimersRef.current = [];
+  };
+
+  const handleStartLooperRecord = () => {
+    if (!connected) {
+      onConnect();
+      return;
+    }
+    clearLoopTimers();
+    looperRef.current?.stop();
+    loopGrooveRef.current?.stop();
+
+    const beatMs = (60 / Math.max(40, loopBpm)) * 1000;
+    const totalRecordMs = beatMs * 4 * loopBars;
+
+    // Start subtle drum click during count-in + recording
+    loopGrooveRef.current = new GrooveBackingPlayer({
+      bpm: loopBpm,
+      pattern: 'shaker',
+      volume: settings.metronomeVolume * 0.7,
+    });
+    loopGrooveRef.current.start();
+
+    setLoopState('countin');
+    setLoopCountIn(4);
+
+    for (let i = 1; i <= 3; i++) {
+      loopTimersRef.current.push(
+        window.setTimeout(() => setLoopCountIn(4 - i), Math.round(beatMs * i))
+      );
+    }
+
+    // Begin actual MediaRecorder capture on beat 1 after 4-beat count-in
+    loopTimersRef.current.push(
+      window.setTimeout(() => {
+        setLoopCountIn(0);
+        setLoopState('recording');
+        try {
+          onStartRecording();
+        } catch {
+          setLoopState('idle');
+          loopGrooveRef.current?.stop();
+          return;
+        }
+
+        // Stop recording cleanly after exact N bars & immediately start looping!
+        loopTimersRef.current.push(
+          window.setTimeout(async () => {
+            loopGrooveRef.current?.stop();
+            const rec = await onStopRecording();
+            if (rec && looperRef.current) {
+              try {
+                const dur = await looperRef.current.loadFromBlob(
+                  rec.blob,
+                  totalRecordMs / 1000
+                );
+                looperRef.current.setVolume(loopVolume);
+                looperRef.current.play();
+                setLoopDurationSec(dur);
+                setLoopState('playing');
+              } catch {
+                setLoopState('idle');
+              }
+            } else {
+              setLoopState('idle');
+            }
+          }, Math.round(totalRecordMs))
+        );
+      }, Math.round(beatMs * 4))
+    );
+  };
+
+  const handleToggleLoopPlay = () => {
+    if (!looperRef.current?.hasLoop()) return;
+    if (loopState === 'playing') {
+      looperRef.current.stop();
+      setLoopState('stopped');
+    } else {
+      looperRef.current.setVolume(loopVolume);
+      looperRef.current.play();
+      setLoopState('playing');
+    }
+  };
+
+  const handleClearLoop = () => {
+    clearLoopTimers();
+    loopGrooveRef.current?.stop();
+    looperRef.current?.clear();
+    setLoopDurationSec(0);
+    setLoopState('idle');
+  };
 
   const selectedScale = useMemo(
     () => SCALE_OVERLAYS.find((s) => s.id === scaleId) ?? SCALE_OVERLAYS[0],
@@ -222,6 +347,123 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
                 ? 'Возможен дребезг'
                 : 'Ровное звучание'}
           </div>
+        </div>
+      </div>
+
+      {/* Interactive Looper Pedal (Jam & solo over your own rhythm loop!) */}
+      <div className="rounded-2xl border border-purple-500/30 bg-gradient-to-r from-purple-950/40 via-slate-900/80 to-slate-900/75 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div
+            className={`flex h-10 w-10 items-center justify-center rounded-xl shrink-0 ${
+              loopState === 'recording'
+                ? 'bg-rose-500 text-white animate-pulse'
+                : loopState === 'playing'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'bg-purple-500/20 text-purple-300'
+            }`}
+          >
+            <Repeat className={`w-5 h-5 ${loopState === 'playing' ? 'animate-spin' : ''}`} />
+          </div>
+          <div>
+            <div className="text-sm font-bold text-white flex items-center gap-2">
+              Лупер-педаль (играй соло поверх своего ритма!)
+              {loopState === 'countin' && (
+                <span className="rounded-md bg-amber-400 px-2 py-0.5 text-xs font-black text-slate-950">
+                  Приготовься: {loopCountIn}...
+                </span>
+              )}
+              {loopState === 'recording' && (
+                <span className="rounded-md bg-rose-500 px-2 py-0.5 text-xs font-black text-white animate-pulse">
+                  ● ЗАПИСЬ ЛУПА
+                </span>
+              )}
+              {loopState === 'playing' && (
+                <span className="rounded-md bg-emerald-500/25 border border-emerald-400/40 px-2 py-0.5 text-xs font-bold text-emerald-300">
+                  КРУТИТСЯ ({loopDurationSec.toFixed(1)}с) — импровизируй по гамме!
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400">
+              Запиши {loopBars} такта аккордов под шейкер — они зациклятся, а ты играй мелодию по подсвеченным точкам гаммы ниже!
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <select
+            value={loopBars}
+            onChange={(e) => setLoopBars(Number(e.target.value) as 2 | 4)}
+            disabled={loopState === 'countin' || loopState === 'recording'}
+            className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-200 font-semibold"
+          >
+            <option value={2}>2 такта</option>
+            <option value={4}>4 такта</option>
+          </select>
+
+          <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-300">
+            <span>BPM:</span>
+            <input
+              type="number"
+              min={50}
+              max={140}
+              value={loopBpm}
+              disabled={loopState === 'countin' || loopState === 'recording'}
+              onChange={(e) => setLoopBpm(Number(e.target.value))}
+              className="w-12 bg-transparent font-bold text-white focus:outline-none"
+            />
+          </div>
+
+          {loopState !== 'countin' && loopState !== 'recording' && (
+            <button
+              onClick={handleStartLooperRecord}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-purple-500 px-3.5 py-2 font-black text-slate-950 hover:bg-purple-400 cursor-pointer"
+            >
+              <CircleDot className="w-3.5 h-3.5" />
+              Записать луп
+            </button>
+          )}
+
+          {(loopState === 'playing' || loopState === 'stopped') && (
+            <>
+              <button
+                onClick={handleToggleLoopPlay}
+                className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 font-bold text-emerald-200 cursor-pointer"
+              >
+                {loopState === 'playing' ? (
+                  <>
+                    <Square className="w-3 h-3 fill-current" /> Пауза
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3 h-3 fill-current" /> Крутить
+                  </>
+                )}
+              </button>
+              <label className="inline-flex items-center gap-1 text-slate-300">
+                <Volume2 className="w-3.5 h-3.5 text-sky-400" />
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={loopVolume}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setLoopVolume(v);
+                    looperRef.current?.setVolume(v);
+                  }}
+                  className="w-16 accent-purple-400"
+                />
+              </label>
+              <button
+                onClick={handleClearLoop}
+                className="rounded-xl border border-slate-800 p-2 text-slate-400 hover:text-rose-400 cursor-pointer"
+                title="Очистить луп"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
         </div>
       </div>
 

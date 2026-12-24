@@ -16,10 +16,12 @@ import type {
   AmpTone,
   GuitarType,
   InputChannelMode,
+  TuningPresetId,
   UserSettings,
 } from '../../../shared/types';
 import type { AudioDeviceOption, PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { TUNING_PRESETS } from '../audio/musicTheory';
 
 interface AudioBarProps {
   connected: boolean;
@@ -237,6 +239,20 @@ export const AudioBar: React.FC<AudioBarProps> = ({
             <span className="hidden xl:inline">Ноты на грифе</span>
             <span className="xl:hidden">Ноты</span>
           </button>
+
+          {/* Active Capo / Alt Tuning Badge */}
+          {(settings.capoFret > 0 || settings.tuningPreset !== 'standard') && (
+            <button
+              onClick={() => setDrawerOpen(true)}
+              className="inline-flex items-center gap-1 rounded-xl border border-amber-400/45 bg-amber-500/15 px-2.5 py-2 text-[11px] font-bold text-amber-200 cursor-pointer"
+              title="Нажмите, чтобы изменить каподастр или строй"
+            >
+              {settings.tuningPreset !== 'standard' && (
+                <span>{TUNING_PRESETS[settings.tuningPreset].shortLabel}</span>
+              )}
+              {settings.capoFret > 0 && <span>Капо {settings.capoFret}</span>}
+            </button>
+          )}
         </div>
 
         {/* Right: Live Note + Mini Oscilloscope + VU + Expandable Audio Input Drawer */}
@@ -398,6 +414,44 @@ export const AudioBar: React.FC<AudioBarProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            {/* Capo (0..7) & Alternative Tuning selector */}
+            <label className="flex items-center gap-1.5 text-slate-300">
+              <span>Каподастр:</span>
+              <select
+                value={settings.capoFret || 0}
+                onChange={(e) =>
+                  onUpdateSettings({ capoFret: Number(e.target.value) })
+                }
+                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white font-semibold"
+              >
+                <option value={0}>Без капо</option>
+                {[1, 2, 3, 4, 5, 6, 7].map((f) => (
+                  <option key={f} value={f}>
+                    {f}-й лад (+{f})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex items-center gap-1.5 text-slate-300">
+              <span>Строй:</span>
+              <select
+                value={settings.tuningPreset || 'standard'}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    tuningPreset: e.target.value as TuningPresetId,
+                  })
+                }
+                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-white font-semibold"
+              >
+                {(Object.keys(TUNING_PRESETS) as TuningPresetId[]).map((id) => (
+                  <option key={id} value={id}>
+                    {TUNING_PRESETS[id].shortLabel}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <label className="flex items-center gap-1.5 text-slate-300">
               <span>Усиление:</span>
               <input

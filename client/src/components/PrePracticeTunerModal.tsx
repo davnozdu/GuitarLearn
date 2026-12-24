@@ -8,6 +8,7 @@ import {
   X,
   RotateCcw,
 } from 'lucide-react';
+import type { TuningPresetId } from '../../../shared/types';
 import {
   getStringsForOffset,
   centsBetweenFrequencies,
@@ -24,6 +25,7 @@ interface PrePracticeTunerModalProps {
   referenceVolume: number;
   synthTimbre: SynthTimbre;
   semitoneOffset?: number;
+  tuningPreset?: TuningPresetId;
   tuningLabel?: string;
   onConnect: () => void;
   onComplete: () => void;
@@ -38,6 +40,7 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
   referenceVolume,
   synthTimbre,
   semitoneOffset = 0,
+  tuningPreset = 'standard',
   tuningLabel = 'E–A–D–G–B–e (стандарт)',
   onConnect,
   onComplete,
@@ -45,8 +48,8 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
   onClose,
 }) => {
   const strings = useMemo(
-    () => getStringsForOffset(semitoneOffset),
-    [semitoneOffset]
+    () => getStringsForOffset(semitoneOffset, tuningPreset),
+    [semitoneOffset, tuningPreset]
   );
   const tuningOrder: GuitarStringDef[] = useMemo(
     () => [...strings].reverse(),

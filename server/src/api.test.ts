@@ -321,4 +321,20 @@ describe('GuitarLearn API & Auth', () => {
     assert.equal(list[0].mood, 'great');
     assert.equal(db.deleteDiaryEntry(created.id), true);
   });
+
+  it('stores and lists karaoke chord songs in SQLite', () => {
+    const created = db.createChordSong({
+      title: 'Тестовая песня',
+      artist: 'Народная',
+      bpm: 86,
+      capo: 2,
+      strummingPattern: 'Шестёрка',
+      content: '[Am]Привет, [C]гитара!',
+    });
+    assert.ok(created.id.startsWith('ksong-'));
+    const all = db.listChordSongs();
+    assert.equal(all.length, 1);
+    assert.equal(all[0].capo, 2);
+    assert.equal(db.deleteChordSong(created.id), true);
+  });
 });

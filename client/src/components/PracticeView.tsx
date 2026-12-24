@@ -204,8 +204,12 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [zenMode, setZenMode] = useState(false);
   const [groovePattern, setGroovePattern] = useState<DrumPatternId>('click');
   const [backingBandEnabled, setBackingBandEnabled] = useState(false);
+  const [adaptiveTempoEnabled, setAdaptiveTempoEnabled] = useState(true);
+  const [adaptiveNotice, setAdaptiveNotice] = useState<string | null>(null);
   const [comboCount, setComboCount] = useState(0);
   const [bestComboInTake, setBestComboInTake] = useState(0);
+  const consecutiveMissesOnStepRef = useRef<number>(0);
+  const preSlowdownScaleRef = useRef<number | null>(null);
   /** 0 = off, 1 = 100% visible (pass 1), 2 = ghost 30% (pass 2), 3 = blind until pause >3s or wrong note */
   const [memoryStage, setMemoryStage] = useState<0 | 1 | 2 | 3>(0);
   const [memoryRescue, setMemoryRescue] = useState(false);
@@ -602,9 +606,20 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       if (heldMs >= settings.holdDurationMs) {
         metric.hits += 1;
         cleanHitsRef.current += 1;
+        consecutiveMissesOnStepRef.current = 0;
         setComboCount((c) => {
           const next = c + 1;
           setBestComboInTake((b) => Math.max(b, next));
+          // Adaptive Tempo recovery: after 6 clean hits in a row, gently restore previous speed!
+          if (adaptiveTempoEnabled && preSlowdownScaleRef.current !== null && next >= 6) {
+            const restored = preSlowdownScaleRef.current;
+            preSlowdownScaleRef.current = null;
+            setSpeedScale(restored);
+            setAdaptiveNotice(
+              `Отличная серия (6 чисто подряд)! Темп возвращён обратно на ${Math.round(restored * 100)}% 🚀`
+            );
+            window.setTimeout(() => setAdaptiveNotice(null), 4000);
+          }
           return next;
         });
         holdStartRef.current = null;
@@ -648,6 +663,24 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         lastWrongMarkRef.current = now;
         wrongSamplesRef.current += 1;
         setComboCount(0);
+        consecutiveMissesOnStepRef.current += 1;
+        if (
+          adaptiveTempoEnabled &&
+          consecutiveMissesOnStepRef.current >= 2 &&
+          speedScale > 0.5
+        ) {
+          consecutiveMissesOnStepRef.current = 0;
+          if (preSlowdownScaleRef.current === null) {
+            preSlowdownScaleRef.current = speedScale;
+          }
+          const nextScale = speedScale > 1 ? 1 : speedScale > 0.75 ? 0.75 : 0.5;
+          setSpeedScale(nextScale);
+          setAdaptiveNotice(
+            `Сложное место! Адаптивный темп мягко снизил скорость до ${Math.round(
+              nextScale * 100
+            )}% — пройдите 6 нот чисто, и скорость вернётся.`
+          );
+        }
         if (memoryStage === 3) {
           setMemoryRescue(true);
         }
@@ -670,6 +703,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     loopStart,
     loopEnd,
     memoryStage,
+    adaptiveTempoEnabled,
+    speedScale,
     finishLesson,
   ]);
 
@@ -693,6 +728,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     setHoldProgress(0);
     setComboCount(0);
     setBestComboInTake(0);
+    setAdaptiveNotice(null);
+    consecutiveMissesOnStepRef.current = 0;
+    preSlowdownScaleRef.current = null;
     setFinishedSummary(null);
     setSessionAiReport(null);
     setSessionAiError(null);
@@ -1393,6 +1431,19 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                     </button>
                   )}
 
+                  <button
+                    onClick={() => setAdaptiveTempoEnabled((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold cursor-pointer transition ${
+                      adaptiveTempoEnabled
+                        ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                    }`}
+                    title="Автоматически снижает скорость на сложных местах и возвращает её после 6 чистых нот подряд"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Адаптивный темп: {adaptiveTempoEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+                  </button>
+
                   <label className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -1451,6 +1502,30 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               </div>
             )}
           </div>
+
+          {/* Adaptive Tempo Smart Banner */}
+          {adaptiveNotice && (
+            <div className="rounded-2xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+                <span>{adaptiveNotice}</span>
+              </div>
+              {!loopEnabled && lesson.steps.length >= 4 && (
+                <button
+                  onClick={() => {
+                    const start = Math.max(0, stepIndex - 1);
+                    const end = Math.min(lesson.steps.length - 1, start + 3);
+                    setLoopStart(start);
+                    setLoopEnd(end);
+                    setLoopEnabled(true);
+                  }}
+                  className="rounded-lg border border-amber-400/45 bg-amber-400/20 px-2.5 py-1 font-bold text-amber-200 hover:bg-amber-400/30 cursor-pointer"
+                >
+                  Зациклить эти 4 ноты (A–B)
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Real-time Smart Mentor Feedback Banner + Visual Left-Hand Guide */}
           {currentStep && !finishedSummary && (

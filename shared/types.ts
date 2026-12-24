@@ -1,4 +1,5 @@
 export type GuitarType = 'acoustic' | 'classical' | 'guitalele' | 'electric';
+export type TuningPresetId = 'standard' | 'drop_d' | 'eb_standard' | 'open_g';
 export type InputChannelMode = 'mix' | 'left' | 'right';
 export type AmpTone = 'clean' | 'crunch';
 export type RightHandAction = 'p' | 'i' | 'm' | 'a' | 'down' | 'up';
@@ -29,6 +30,10 @@ export interface UserSettings {
   dailyGoalMinutes: number;
   /** Daily reminder time in HH:MM format (empty = off) */
   reminderTime: string;
+  /** Virtual / physical capo fret (0 = no capo, 1..7) */
+  capoFret: number;
+  /** Alternative guitar tuning preset */
+  tuningPreset: TuningPresetId;
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
@@ -51,6 +56,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   showStaffNotation: true,
   dailyGoalMinutes: 15,
   reminderTime: '20:00',
+  capoFret: 0,
+  tuningPreset: 'standard',
 };
 
 export interface NoteStep {
@@ -228,4 +235,17 @@ export interface DiaryEntry {
   text: string;
   lessonTitle: string;
   createdAt: string;
+}
+
+export interface ChordSong {
+  id: string;
+  title: string;
+  artist: string;
+  bpm: number;
+  capo: number;
+  strummingPattern: string;
+  /** Lyrics with inline chords like "[Am]Расцветали [Dm]яблони и [E]груши" */
+  content: string;
+  isBuiltin?: boolean;
+  createdAt?: string;
 }

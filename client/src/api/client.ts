@@ -3,6 +3,7 @@ import type {
   AiConfigPublic,
   AiConfigUpdatePayload,
   AuthStatus,
+  ChordSong,
   CreateSessionPayload,
   DiaryEntry,
   DiaryMood,
@@ -176,6 +177,23 @@ export const api = {
     }),
   deleteDiaryEntry: (id: string) =>
     requestJson<{ ok: boolean }>(`/api/diary/${id}`, { method: 'DELETE' }),
+
+  // Karaoke Chord Songs (lyrics + chords)
+  listChordSongs: () => requestJson<ChordSong[]>('/api/chord-songs'),
+  createChordSong: (payload: {
+    title: string;
+    artist?: string;
+    bpm?: number;
+    capo?: number;
+    strummingPattern?: string;
+    content: string;
+  }) =>
+    requestJson<ChordSong>('/api/chord-songs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteChordSong: (id: string) =>
+    requestJson<{ ok: boolean }>(`/api/chord-songs/${id}`, { method: 'DELETE' }),
 
   // AI Coach & Song Generator (OpenAI-compatible / Ollama / DeepSeek)
   getAiConfig: () => requestJson<AiConfigPublic>('/api/ai/config'),
