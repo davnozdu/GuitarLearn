@@ -30,6 +30,9 @@ jobs:
       - name: Run server API tests
         run: npm --prefix server test
 
+      - name: Smoke-test compiled production ESM bundle
+        run: node -e "import('./server/dist/server/src/index.js').then(m => { if (typeof m.buildAppServer !== 'function') process.exit(1); console.log('ESM_OK'); })"
+
   docker:
     needs: test
     runs-on: ubuntu-latest

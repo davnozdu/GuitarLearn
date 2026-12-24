@@ -2,6 +2,7 @@
   "name": "guitar-learn",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Self-hosted browser-based guitar teacher for beginners with real-time pitch detection, animated fretboard, progress tracking, and LAN auto-HTTPS Docker support.",
   "scripts": {
     "install:all": "npm --prefix server install && npm --prefix client install",
