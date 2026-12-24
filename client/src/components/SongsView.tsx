@@ -1,6 +1,22 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Play, Upload, Save, Volume2 } from 'lucide-react';
-import type { Lesson, NoteStep, UserSettings } from '../../../shared/types';
+import {
+  Plus,
+  Trash2,
+  Play,
+  Upload,
+  Save,
+  Volume2,
+  FileMusic,
+  CheckCircle2,
+  X,
+} from 'lucide-react';
+import type {
+  GuitarProParseResult,
+  GuitarProTrackSummary,
+  Lesson,
+  NoteStep,
+  UserSettings,
+} from '../../../shared/types';
 import { FINGER_INFO, fretToNoteName } from '../audio/musicTheory';
 import { playFretNote } from '../audio/synth';
 import { Fretboard } from './Fretboard';
@@ -25,16 +41,20 @@ export const SongsView: React.FC<SongsViewProps> = ({
   const [activeFinger, setActiveFinger] = useState<0 | 1 | 2 | 3 | 4>(1);
   const [steps, setSteps] = useState<NoteStep[]>([]);
   const [saving, setSaving] = useState(false);
+  const [importingGp, setImportingGp] = useState(false);
+  const [gpPreview, setGpPreview] = useState<GuitarProParseResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const handleFretClick = (stringNumber: 1 | 2 | 3 | 4 | 5 | 6, fret: number) => {
-    const finger: 0 | 1 | 2 | 3 | 4 = fret === 0 ? 0 : activeFinger === 0 ? 1 : activeFinger;
+    const finger: 0 | 1 | 2 | 3 | 4 =
+      fret === 0 ? 0 : activeFinger === 0 ? 1 : activeFinger;
     setSteps((prev) => [...prev, { string: stringNumber, fret, finger }]);
   };
 
   const handlePreview = () => {
     const beatMs = Math.round((60 / Math.max(40, bpm)) * 1000);
-    steps.forEach((st, idx) => {
+    steps.slice(0, 24).forEach((st, idx) => {
       window.setTimeout(() => {
         playFretNote(st.string, st.fret, settings.referenceVolume);
       }, idx * beatMs);
@@ -48,6 +68,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
     }
     setSaving(true);
     setError(null);
+    setNotice(null);
     try {
       await api.createCustomSong({
         title: title.trim(),
@@ -62,6 +83,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
       setTitle('');
       setSubtitle('');
       setSteps([]);
+      setNotice('Песня сохранена на сервере и доступна во вкладке «Уроки и гаммы».');
       onSongsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка сохранения');
@@ -70,9 +92,60 @@ export const SongsView: React.FC<SongsViewProps> = ({
     }
   };
 
+  const handleImportGuitarPro = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportingGp(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const parsed = await api.importGuitarPro(file);
+      setGpPreview(parsed);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Не удалось импортировать файл Guitar Pro'
+      );
+    } finally {
+      setImportingGp(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveGpTrack = async (track: GuitarProTrackSummary) => {
+    if (!gpPreview) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const fullTitle = gpPreview.artist
+        ? `${gpPreview.artist} — ${gpPreview.title} (${track.name})`
+        : `${gpPreview.title} (${track.name})`;
+      const created = await api.createCustomSong({
+        title: fullTitle,
+        subtitle: `Guitar Pro • ${track.barCount} тактов • ${track.noteCount} нот`,
+        category: 'custom',
+        difficulty: 'easy',
+        bpm: gpPreview.bpm,
+        description: `Импортировано из Guitar Pro. Совет: используйте петлю A–B и замедление 50%–75% для сложных тактов.`,
+        tips: [
+          'Начните с 50% или 75% темпа в режиме ожидания, чтобы выучить аппликатуру.',
+          'Выделите сложный фрагмент через петлю A–B в уроке.',
+        ],
+        steps: track.steps,
+      });
+      setGpPreview(null);
+      onSongsChanged();
+      onPracticeLesson(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка сохранения дорожки');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setError(null);
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as Partial<Lesson>;
@@ -89,6 +162,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
         tips: parsed.tips || [],
         steps: parsed.steps,
       });
+      setNotice(`Импортировано: ${parsed.title}`);
       onSongsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Неверный формат JSON файла');
@@ -104,20 +178,116 @@ export const SongsView: React.FC<SongsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Song Builder */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-bold text-white">Конструктор своих песен и риффов</h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Кликайте по ладам на грифе, чтобы составить свою мелодию, или импортируйте JSON-файл.
-            </p>
+      {/* Guitar Pro Import Banner */}
+      <div className="rounded-2xl border border-sky-500/30 bg-gradient-to-r from-sky-950/60 via-slate-900/80 to-emerald-950/40 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-500/20 text-sky-300 shrink-0">
+              <FileMusic className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                Импорт табулатур Guitar Pro (.gp3, .gp4, .gp5, .gpx, .gp)
+              </h2>
+              <p className="text-xs text-slate-300 mt-0.5 max-w-2xl">
+                Загрузите любой файл Guitar Pro — сервер разберёт дорожки, определит лады, струны, темп и подскажет пальцы. После импорта можно учить песню по частям (петля A–B + замедление)!
+              </p>
+            </div>
           </div>
-          <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer">
-            <Upload className="w-4 h-4 text-sky-400" />
-            Импорт JSON
-            <input type="file" accept=".json,application/json" onChange={handleImportJson} className="hidden" />
-          </label>
+
+          <div className="flex flex-wrap gap-2">
+            <label className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-sky-400 shadow-lg shadow-sky-500/20 cursor-pointer">
+              <Upload className="w-4 h-4" />
+              {importingGp ? 'Разбираю файл...' : 'Загрузить Guitar Pro'}
+              <input
+                type="file"
+                accept=".gp,.gp3,.gp4,.gp5,.gpx,.xml,.tex"
+                onChange={handleImportGuitarPro}
+                disabled={importingGp}
+                className="hidden"
+              />
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer">
+              <Upload className="w-4 h-4 text-emerald-400" />
+              Импорт JSON
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportJson}
+                className="hidden"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Parsed Guitar Pro Track Picker */}
+        {gpPreview && (
+          <div className="mt-4 rounded-2xl border border-sky-400/40 bg-slate-950/85 p-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-white">
+                  {gpPreview.artist ? `${gpPreview.artist} — ` : ''}
+                  {gpPreview.title}
+                </div>
+                <div className="text-xs text-slate-400">
+                  Темп: {gpPreview.bpm} BPM • Найдено гитарных дорожек: {gpPreview.tracks.length}. Выберите дорожку для обучения:
+                </div>
+              </div>
+              <button
+                onClick={() => setGpPreview(null)}
+                className="rounded-lg p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {gpPreview.tracks.map((tr) => (
+                <div
+                  key={tr.index}
+                  className="rounded-xl border border-slate-800 bg-slate-900/90 p-3 flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="text-sm font-bold text-white">{tr.name}</div>
+                    <div className="text-xs text-slate-400">
+                      {tr.noteCount} нот • {tr.barCount} тактов • {tr.stringCount} струн
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => handleSaveGpTrack(tr)}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer shrink-0"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    Учить эту дорожку
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {notice && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          {notice}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {/* Visual Fretboard Song Builder */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-4">
+        <div>
+          <h3 className="text-lg font-bold text-white">Конструктор своих мелодий и риффов</h3>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Кликайте по ладам на грифе, чтобы составить своё упражнение или любимый рифф.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -171,7 +341,6 @@ export const SongsView: React.FC<SongsViewProps> = ({
           previewVolume={settings.referenceVolume}
         />
 
-        {/* Added steps chips */}
         <div className="flex flex-wrap items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-800 bg-slate-950/70 p-2">
           {steps.length === 0 ? (
             <span className="text-xs text-slate-500 px-2">
@@ -191,8 +360,6 @@ export const SongsView: React.FC<SongsViewProps> = ({
             ))
           )}
         </div>
-
-        {error && <p className="text-xs text-rose-400">{error}</p>}
 
         <div className="flex flex-wrap gap-2 justify-end">
           {steps.length > 0 && (
@@ -226,11 +393,11 @@ export const SongsView: React.FC<SongsViewProps> = ({
       {/* Saved Custom Songs */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
         <h3 className="text-base font-bold text-white mb-3">
-          Сохранённые пользовательские песни ({customSongs.length})
+          Сохранённые песни и табы ({customSongs.length})
         </h3>
         {customSongs.length === 0 ? (
           <p className="text-sm text-slate-400">
-            Вы пока не добавили свои песни. Создайте упражнение выше — оно сохранится в SQLite на сервере и появится на всех ваших устройствах.
+            Пока нет добавленных песен. Загрузите файл Guitar Pro выше или соберите свой рифф на грифе.
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -239,19 +406,19 @@ export const SongsView: React.FC<SongsViewProps> = ({
                 key={song.id}
                 className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4 flex items-center justify-between gap-3"
               >
-                <div>
-                  <div className="font-bold text-sm text-white">{song.title}</div>
+                <div className="min-w-0">
+                  <div className="font-bold text-sm text-white truncate">{song.title}</div>
                   <div className="text-xs text-slate-400 mt-0.5">
-                    {song.steps.length} нот • {song.bpm} BPM
+                    {song.subtitle} • {song.bpm} BPM
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     onClick={() => onPracticeLesson(song.id)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
-                    Играть
+                    Учить
                   </button>
                   <button
                     onClick={() => handleDelete(song.id)}

@@ -1,5 +1,6 @@
 import type {
   CreateSessionPayload,
+  GuitarProParseResult,
   Lesson,
   PracticeSession,
   ProgressStats,
@@ -79,6 +80,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(song),
     }),
+  importGuitarPro: async (file: File): Promise<GuitarProParseResult> => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return requestJson<GuitarProParseResult>('/api/songs/import-gp', {
+      method: 'POST',
+      body: form,
+    });
+  },
   deleteCustomSong: (id: string) =>
     requestJson<{ ok: boolean }>(`/api/songs/${id}`, { method: 'DELETE' }),
 };

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, it, after } from 'node:test';
 import { buildAppServer } from './index.js';
 import { GuitarDb } from './db.js';
+import { parseGuitarProBytes } from './gpImporter.js';
 import type { AppConfig } from './config.js';
 
 describe('GuitarLearn API', () => {
@@ -132,5 +133,21 @@ describe('GuitarLearn API', () => {
     assert.equal(del.statusCode, 200);
 
     await app.close();
+  });
+
+  it('parses Guitar Pro / AlphaTex tablature with correct 6-string mapping', () => {
+    const tex = '\\title "Test Riff" \\tempo 96 . :4 0.6 3.6 0.1';
+    const parsed = parseGuitarProBytes(new TextEncoder().encode(tex), 'test.tex');
+    assert.equal(parsed.title, 'Test Riff');
+    assert.equal(parsed.bpm, 96);
+    assert.equal(parsed.tracks.length, 1);
+    assert.deepEqual(
+      parsed.tracks[0].steps.map((s) => [s.string, s.fret]),
+      [
+        [6, 0],
+        [6, 3],
+        [1, 0],
+      ]
+    );
   });
 });

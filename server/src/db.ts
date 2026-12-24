@@ -192,6 +192,14 @@ export class GuitarDb {
       new Set(sessions.filter((s) => s.accuracy >= 70).map((s) => s.lessonId))
     );
 
+    const bestBpmByLesson: Record<string, number> = {};
+    for (const s of sessions) {
+      if (s.accuracy >= 80) {
+        const prev = bestBpmByLesson[s.lessonId] ?? 0;
+        if (s.bpm > prev) bestBpmByLesson[s.lessonId] = s.bpm;
+      }
+    }
+
     // Daily stats (last 14 days)
     const dailyMap = new Map<string, { sec: number; accSum: number; count: number }>();
     for (const s of sessions) {
@@ -275,6 +283,7 @@ export class GuitarDb {
       streakDays,
       averageAccuracy,
       completedLessonIds,
+      bestBpmByLesson,
       recentSessions: sessions.slice(0, 20),
       topProblemNotes,
       dailyMinutes,

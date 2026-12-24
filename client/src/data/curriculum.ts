@@ -1,4 +1,161 @@
-import type { Lesson } from '../../../shared/types';
+import type { Lesson, NoteStep } from '../../../shared/types';
+
+function buildSpiderSteps(
+  strings: (1 | 2 | 3 | 4 | 5 | 6)[],
+  pattern: (1 | 2 | 3 | 4)[],
+  baseFret = 1
+): NoteStep[] {
+  const steps: NoteStep[] = [];
+  for (const s of strings) {
+    for (const f of pattern) {
+      steps.push({
+        string: s,
+        fret: baseFret + f - 1,
+        finger: f,
+      });
+    }
+  }
+  return steps;
+}
+
+export const SPEED_DRILLS: Lesson[] = [
+  {
+    id: 'spider-full-6',
+    title: '«Паучок» классический (1-2-3-4)',
+    subtitle: 'Базовое упражнение на скорость и координацию по всем 6 струнам',
+    category: 'speed',
+    difficulty: 'beginner',
+    bpm: 64,
+    description:
+      'Главное упражнение всех гитаристов мира. Проходите 1-2-3-4 от 6-й струны до 1-й. Включите «Авторазгон BPM», и тренажёр будет автоматически повышать темп на +4 BPM после каждого чистого круга!',
+    tips: [
+      'Держите пальцы как можно ближе к струнам — не задирайте их вверх.',
+      'Правой рукой чередуйте удары вниз-вверх (переменный штрих).',
+      'Ставьте цель играть максимально ровно в клик, а не просто быстрее.',
+    ],
+    steps: buildSpiderSteps([6, 5, 4, 3, 2, 1], [1, 2, 3, 4], 1),
+  },
+  {
+    id: 'spider-reverse-4321',
+    title: '«Обратный паучок» (4-3-2-1)',
+    subtitle: 'Укрепление мизинца (4) и безымянного (3) пальцев',
+    category: 'speed',
+    difficulty: 'beginner',
+    bpm: 60,
+    description:
+      'Начинаем каждый проход с мизинца! Отлично развивает слабые пальцы и убирает «зажатость» кисти.',
+    tips: [
+      'Перед первой нотой на струне поставьте сразу все 4 пальца, затем по очереди снимайте 4 → 3 → 2 → 1.',
+      'Следите за чистотой ноты на 4-м ладу (мизинец часто недожимает).',
+    ],
+    steps: buildSpiderSteps([1, 2, 3, 4, 5, 6], [4, 3, 2, 1], 1),
+  },
+  {
+    id: 'spider-checker-1324',
+    title: '«Шахматный паучок» (1-3-2-4)',
+    subtitle: 'Независимость пальцев и точность попадания по ладам',
+    category: 'speed',
+    difficulty: 'easy',
+    bpm: 60,
+    description:
+      'Сложный, но суперэффективный рисунок 1-3-2-4: мозг учится управлять безымянным и средним пальцами независимо друг от друга.',
+    tips: [
+      'Начинайте медленно (55–60 BPM) — здесь важнее чистота перестановки.',
+      'Попробуйте перенести это же упражнение на 5-й лад, когда освоите на 1-м.',
+    ],
+    steps: buildSpiderSteps([6, 5, 4, 3, 2, 1], [1, 3, 2, 4], 1),
+  },
+  {
+    id: 'stretch-124',
+    title: '«Растяжка» (1-2-4 на 5–8 ладах)',
+    subtitle: 'Подготовка кисти к широким гаммам и аккордам баррэ',
+    category: 'speed',
+    difficulty: 'easy',
+    bpm: 64,
+    description:
+      'Упражнение на средних ладах (5–8), где лады чуть уже — комфортно и безопасно развивает растяжку между средним и мизинцем.',
+    tips: [
+      'Опустите большой палец чуть ниже по центру задней стороны грифа — так растяжка даётся в 2 раза легче.',
+      'Не напрягайте плечо и запястье.',
+    ],
+    steps: [
+      { string: 6, fret: 5, finger: 1 },
+      { string: 6, fret: 6, finger: 2 },
+      { string: 6, fret: 8, finger: 4 },
+      { string: 5, fret: 5, finger: 1 },
+      { string: 5, fret: 6, finger: 2 },
+      { string: 5, fret: 8, finger: 4 },
+      { string: 4, fret: 5, finger: 1 },
+      { string: 4, fret: 6, finger: 2 },
+      { string: 4, fret: 8, finger: 4 },
+      { string: 3, fret: 5, finger: 1 },
+      { string: 3, fret: 6, finger: 2 },
+      { string: 3, fret: 8, finger: 4 },
+      { string: 2, fret: 5, finger: 1 },
+      { string: 2, fret: 6, finger: 2 },
+      { string: 2, fret: 8, finger: 4 },
+      { string: 1, fret: 5, finger: 1 },
+      { string: 1, fret: 6, finger: 2 },
+      { string: 1, fret: 8, finger: 4 },
+    ],
+  },
+  {
+    id: 'speed-pendulum',
+    title: '«Скоростной маятник» (1-2-3-4-3-2)',
+    subtitle: 'Разгон скорости переменного штриха на 1-й и 2-й струнах',
+    category: 'speed',
+    difficulty: 'easy',
+    bpm: 76,
+    description:
+      'Беспрерывное движение туда-обратно на 5–8 ладах. Идеально для тренировки выносливости и плавного разгона темпа до 100+ BPM.',
+    tips: [
+      'Движения правой руки (медиатора или пальцев) должны быть минимальной амплитуды.',
+      'Не ускоряйтесь на «удобных» нотах — держите ровный пульс.',
+    ],
+    steps: [
+      { string: 1, fret: 5, finger: 1 },
+      { string: 1, fret: 6, finger: 2 },
+      { string: 1, fret: 7, finger: 3 },
+      { string: 1, fret: 8, finger: 4 },
+      { string: 1, fret: 7, finger: 3 },
+      { string: 1, fret: 6, finger: 2 },
+      { string: 2, fret: 5, finger: 1 },
+      { string: 2, fret: 6, finger: 2 },
+      { string: 2, fret: 7, finger: 3 },
+      { string: 2, fret: 8, finger: 4 },
+      { string: 2, fret: 7, finger: 3 },
+      { string: 2, fret: 6, finger: 2 },
+    ],
+  },
+  {
+    id: 'string-skipping',
+    title: '«Перескок через струну» (String Skipping)',
+    subtitle: 'Точность правой руки и ориентация без подглядывания',
+    category: 'speed',
+    difficulty: 'intermediate',
+    bpm: 64,
+    description:
+      'Тренирует правую руку безошибочно находить нужную струну при скачках (6→4→5→3→4→2→3→1). Отлично помогает для арпеджио и риффов.',
+    tips: [
+      'Старайтесь смотреть на экран, а не на правую руку — развивайте мышечную память.',
+      'Используйте открытые струны или 2-й лад, следя, чтобы не задевать промежуточную струну.',
+    ],
+    steps: [
+      { string: 6, fret: 0, finger: 0 },
+      { string: 4, fret: 0, finger: 0 },
+      { string: 5, fret: 0, finger: 0 },
+      { string: 3, fret: 0, finger: 0 },
+      { string: 4, fret: 2, finger: 2 },
+      { string: 2, fret: 0, finger: 0 },
+      { string: 3, fret: 2, finger: 2 },
+      { string: 1, fret: 0, finger: 0 },
+      { string: 2, fret: 1, finger: 1 },
+      { string: 4, fret: 2, finger: 2 },
+      { string: 3, fret: 0, finger: 0 },
+      { string: 5, fret: 0, finger: 0 },
+    ],
+  },
+];
 
 export const BUILTIN_LESSONS: Lesson[] = [
   {
@@ -56,31 +213,18 @@ export const BUILTIN_LESSONS: Lesson[] = [
   },
   {
     id: 'spider-1234',
-    title: 'Разминка «Паучок» (1-2-3-4)',
-    subtitle: 'Растяжка и координация всех 4 пальцев',
+    title: 'Разминка «Паучок» (короткая, 3 струны)',
+    subtitle: 'Быстрая разминка всех 4 пальцев перед уроком',
     category: 'warmup',
     difficulty: 'beginner',
     bpm: 66,
     description:
-      'Классическая гитарная разминка: поочерёдно ставим указательный, средний, безымянный и мизинец на 1–4 лады. Идеально запускать в начале каждой тренировки.',
+      'Укороченный вариант классического «Паучка» на басовых струнах (6–4). Полные упражнения на скорость и авторазгон темпа — во вкладке «Скорость».',
     tips: [
       'Не отрывайте предыдущие пальцы сразу — старайтесь держать их близко к струнам.',
       'Мизинец (4) самый слабый — не торопитесь, добивайтесь чистого звука без дребезга.',
     ],
-    steps: [
-      { string: 6, fret: 1, finger: 1 },
-      { string: 6, fret: 2, finger: 2 },
-      { string: 6, fret: 3, finger: 3 },
-      { string: 6, fret: 4, finger: 4 },
-      { string: 5, fret: 1, finger: 1 },
-      { string: 5, fret: 2, finger: 2 },
-      { string: 5, fret: 3, finger: 3 },
-      { string: 5, fret: 4, finger: 4 },
-      { string: 4, fret: 1, finger: 1 },
-      { string: 4, fret: 2, finger: 2 },
-      { string: 4, fret: 3, finger: 3 },
-      { string: 4, fret: 4, finger: 4 },
-    ],
+    steps: buildSpiderSteps([6, 5, 4], [1, 2, 3, 4], 1),
   },
   {
     id: 'ode-to-joy',
@@ -248,7 +392,7 @@ export const BUILTIN_LESSONS: Lesson[] = [
 export const SCALE_OVERLAYS: {
   id: string;
   name: string;
-  pitchClasses: number[]; // 0=C .. 11=B
+  pitchClasses: number[];
   root: number;
 }[] = [
   { id: 'none', name: 'Без подсветки гаммы', pitchClasses: [], root: -1 },

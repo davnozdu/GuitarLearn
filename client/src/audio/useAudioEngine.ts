@@ -16,6 +16,9 @@ const EMPTY_FRAME: PitchFrame = {
   ruNoteName: null,
   cents: 0,
   buzzing: false,
+  chroma: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  detectedChord: null,
+  chordConfidence: 0,
   timestamp: 0,
 };
 

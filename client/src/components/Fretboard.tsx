@@ -430,10 +430,10 @@ export const Fretboard: React.FC<FretboardProps> = ({
                 y={cy + 4}
                 textAnchor="middle"
                 fill="#020617"
-                fontSize="11"
-                fontWeight="800"
+                fontSize="11.5"
+                fontWeight="900"
               >
-                {idx + 1}
+                {m.label ?? fInfo.short}
               </text>
             </g>
           );

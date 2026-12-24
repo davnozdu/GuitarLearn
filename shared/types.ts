@@ -1,6 +1,6 @@
 export type GuitarType = 'acoustic' | 'classical' | 'electric';
 export type InputChannelMode = 'mix' | 'left' | 'right';
-export type LessonCategory = 'basics' | 'warmup' | 'melody' | 'scale' | 'chords' | 'custom';
+export type LessonCategory = 'basics' | 'warmup' | 'speed' | 'melody' | 'scale' | 'chords' | 'custom';
 export type DifficultyLevel = 'beginner' | 'easy' | 'intermediate';
 
 export interface UserSettings {
@@ -34,7 +34,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
 export interface NoteStep {
   /** Guitar string number: 6 (low E) down to 1 (high e) */
   string: 1 | 2 | 3 | 4 | 5 | 6;
-  /** Fret number: 0 = open string, 1..15 */
+  /** Fret number: 0 = open string, 1..20 */
   fret: number;
   /** Recommended left-hand finger: 0 = open, 1 = index, 2 = middle, 3 = ring, 4 = pinky */
   finger: 0 | 1 | 2 | 3 | 4;
@@ -73,7 +73,7 @@ export interface PracticeSession {
   lessonId: string;
   lessonTitle: string;
   category: LessonCategory;
-  mode: 'wait' | 'metronome' | 'freeplay';
+  mode: 'wait' | 'metronome' | 'speed' | 'chords' | 'freeplay';
   bpm: number;
   durationSec: number;
   totalNotes: number;
@@ -89,7 +89,7 @@ export interface CreateSessionPayload {
   lessonId: string;
   lessonTitle: string;
   category: LessonCategory;
-  mode: 'wait' | 'metronome' | 'freeplay';
+  mode: 'wait' | 'metronome' | 'speed' | 'chords' | 'freeplay';
   bpm: number;
   durationSec: number;
   totalNotes: number;
@@ -122,6 +122,8 @@ export interface ProgressStats {
   streakDays: number;
   averageAccuracy: number;
   completedLessonIds: string[];
+  /** Best clean BPM achieved per lesson/drill ID (accuracy >= 80%) */
+  bestBpmByLesson: Record<string, number>;
   recentSessions: PracticeSession[];
   topProblemNotes: NoteAttemptStat[];
   dailyMinutes: { date: string; minutes: number; accuracy: number }[];
@@ -137,4 +139,21 @@ export interface ServerInfo {
   caCertAvailable: boolean;
   caCertUrl: string;
   qrDataUrl?: string;
+}
+
+export interface GuitarProTrackSummary {
+  index: number;
+  name: string;
+  isPercussion: boolean;
+  stringCount: number;
+  noteCount: number;
+  barCount: number;
+  steps: NoteStep[];
+}
+
+export interface GuitarProParseResult {
+  title: string;
+  artist: string;
+  bpm: number;
+  tracks: GuitarProTrackSummary[];
 }

@@ -6,6 +6,7 @@ import {
   midiToFrequency,
   midiToNoteInfo,
 } from './musicTheory';
+import { analyzeChroma, extractGuitarChroma } from './chordEngine';
 
 export interface PitchFrame {
   active: boolean;
@@ -17,6 +18,9 @@ export interface PitchFrame {
   ruNoteName: string | null;
   cents: number;           // -50..+50 relative to nearest chromatic note
   buzzing: boolean;        // audible signal but low clarity -> likely fret buzz / muted
+  chroma: number[];        // 12-bin normalized chromagram (0=C..11=B) for real-time chord detection
+  detectedChord: string | null;
+  chordConfidence: number; // 0..1
   timestamp: number;
 }
 
@@ -25,6 +29,8 @@ export interface AudioDeviceOption {
   label: string;
 }
 
+const ZERO_CHROMA = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
 export class GuitarAudioEngine {
   private audioCtx: AudioContext | null = null;
   private stream: MediaStream | null = null;
@@ -32,6 +38,8 @@ export class GuitarAudioEngine {
   private analyser: AnalyserNode | null = null;
   private detector: PitchDetector<Float32Array> | null = null;
   private timeBuffer: Float32Array<ArrayBuffer> = new Float32Array(2048);
+  private freqBuffer: Float32Array<ArrayBuffer> = new Float32Array(2048);
+  private smoothedChroma: number[] = [...ZERO_CHROMA];
   private rafId: number | null = null;
 
   // Smoothing buffer (median of last 3 frames reduces single-frame octave glitches)
@@ -88,7 +96,6 @@ export class GuitarAudioEngine {
       );
     }
 
-    // Critical for guitar: disable browser voice processing so sustained notes aren't suppressed!
     const baseConstraints: MediaTrackConstraints = {
       echoCancellation: false,
       noiseSuppression: false,
@@ -106,11 +113,12 @@ export class GuitarAudioEngine {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch {
-      // iOS Safari fallback if ideal constraints fail
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     }
 
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.audioCtx = new AudioCtx();
     if (this.audioCtx.state === 'suspended') {
       await this.audioCtx.resume();
@@ -118,11 +126,14 @@ export class GuitarAudioEngine {
 
     this.sourceNode = this.audioCtx.createMediaStreamSource(this.stream);
     this.analyser = this.audioCtx.createAnalyser();
-    // 4096 gives strong low-frequency resolution down to E2 (82.4 Hz) & Drop D (73.4 Hz)
+    // 4096 gives strong low-frequency resolution down to E2 (82.4 Hz) & clean chord chroma bins
     this.analyser.fftSize = 4096;
-    this.analyser.smoothingTimeConstant = 0;
+    this.analyser.smoothingTimeConstant = 0.25;
 
     this.timeBuffer = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
+    this.freqBuffer = new Float32Array(
+      new ArrayBuffer(this.analyser.frequencyBinCount * 4)
+    );
     this.detector = PitchDetector.forFloat32Array(this.analyser.fftSize);
     this.detector.minVolumeDecibels = -45;
 
@@ -146,7 +157,6 @@ export class GuitarAudioEngine {
       return;
     }
 
-    // Support 2-channel USB audio interfaces (e.g. Focusrite Scarlett where guitar is on Input 2 / Right)
     const splitter = this.audioCtx.createChannelSplitter(2);
     const channelIdx = this.inputChannel === 'right' ? 1 : 0;
     this.sourceNode.connect(splitter);
@@ -158,8 +168,8 @@ export class GuitarAudioEngine {
     if (!this.analyser || !this.detector || !this.audioCtx || !this.onFrame) return;
 
     this.analyser.getFloatTimeDomainData(this.timeBuffer);
+    this.analyser.getFloatFrequencyData(this.freqBuffer);
 
-    // Compute RMS loudness
     let sumSq = 0;
     for (let i = 0; i < this.timeBuffer.length; i++) {
       const v = this.timeBuffer[i];
@@ -170,6 +180,9 @@ export class GuitarAudioEngine {
 
     if (rms < this.noiseGate) {
       this.freqHistory = [];
+      for (let i = 0; i < 12; i++) {
+        this.smoothedChroma[i] *= 0.65;
+      }
       this.onFrame({
         active: false,
         rms,
@@ -180,17 +193,30 @@ export class GuitarAudioEngine {
         ruNoteName: null,
         cents: 0,
         buzzing: false,
+        chroma: [...this.smoothedChroma],
+        detectedChord: null,
+        chordConfidence: 0,
         timestamp: now,
       });
       return;
     }
+
+    // Real-time chromagram extraction + EMA smoothing for stable chord strumming recognition
+    const rawChroma = extractGuitarChroma(
+      this.freqBuffer,
+      this.audioCtx.sampleRate,
+      this.analyser.fftSize
+    );
+    for (let i = 0; i < 12; i++) {
+      this.smoothedChroma[i] = this.smoothedChroma[i] * 0.55 + rawChroma[i] * 0.45;
+    }
+    const chordEval = analyzeChroma(this.smoothedChroma);
 
     const [rawFreq, clarity] = this.detector.findPitch(
       this.timeBuffer,
       this.audioCtx.sampleRate
     );
 
-    // Guitar playable range: ~70 Hz (Drop D2) to ~1400 Hz (high frets)
     const inGuitarRange = rawFreq >= 70 && rawFreq <= 1400;
 
     if (!inGuitarRange || clarity < Math.max(0.55, this.minClarity - 0.16)) {
@@ -203,13 +229,15 @@ export class GuitarAudioEngine {
         noteName: null,
         ruNoteName: null,
         cents: 0,
-        buzzing: rms > this.noiseGate * 1.8 && clarity < 0.72,
+        buzzing: rms > this.noiseGate * 1.8 && clarity < 0.72 && chordEval.confidence < 0.62,
+        chroma: [...this.smoothedChroma],
+        detectedChord: chordEval.detectedChord,
+        chordConfidence: chordEval.confidence,
         timestamp: now,
       });
       return;
     }
 
-    // 3-frame median smoothing to suppress transient pluck spikes
     this.freqHistory.push(rawFreq);
     if (this.freqHistory.length > 3) this.freqHistory.shift();
     const sorted = [...this.freqHistory].sort((a, b) => a - b);
@@ -231,6 +259,9 @@ export class GuitarAudioEngine {
       ruNoteName: `${noteInfo.ruNote}${noteInfo.octave}`,
       cents,
       buzzing: clarity < this.minClarity,
+      chroma: [...this.smoothedChroma],
+      detectedChord: chordEval.detectedChord,
+      chordConfidence: chordEval.confidence,
       timestamp: now,
     });
   };
@@ -319,5 +350,6 @@ export class GuitarAudioEngine {
     this.analyser = null;
     this.detector = null;
     this.freqHistory = [];
+    this.smoothedChroma = [...ZERO_CHROMA];
   }
 }
