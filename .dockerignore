@@ -3,7 +3,7 @@ client/node_modules
 server/node_modules
 client/dist
 server/dist
-data
+/data
 .git
 .env
 *.log
