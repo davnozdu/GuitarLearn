@@ -66,6 +66,9 @@ interface SettingsViewProps {
   onSelectGuitarType: (guitarType: GuitarType) => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onLogout: () => void;
+  micInput?: string;
+  calibratedAt?: string;
+  onOpenCalibration?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -75,6 +78,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSelectGuitarType,
   onUpdateSettings,
   onLogout,
+  micInput = '',
+  calibratedAt,
+  onOpenCalibration,
 }) => {
   const activePreset = INSTRUMENT_PRESETS[settings.guitarType];
   const [currentPassword, setCurrentPassword] = useState('');
@@ -389,6 +395,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* DSP Sliders */}
         <div className="space-y-4 pt-2 border-t border-slate-800">
+          {onOpenCalibration && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2.5 text-xs">
+              <p className="flex-1 min-w-52 text-slate-300">
+                Усиление, порог тишины и чистота сигнала хранятся отдельно для каждого устройства.
+                {micInput ? ` Сейчас: ${micInput}.` : ''}{' '}
+                {calibratedAt
+                  ? `Откалибровано ${new Date(calibratedAt).toLocaleDateString('ru-RU')}.`
+                  : 'Калибровки ещё не было.'}
+              </p>
+              <button
+                type="button"
+                onClick={onOpenCalibration}
+                className="rounded-xl bg-sky-400 px-3 py-2 font-bold text-slate-950 hover:bg-sky-300 cursor-pointer"
+              >
+                {calibratedAt ? 'Повторить калибровку' : 'Откалибровать'}
+              </button>
+            </div>
+          )}
           <div>
             <div className="flex justify-between text-xs mb-1">
               <span className="text-slate-300 font-medium">

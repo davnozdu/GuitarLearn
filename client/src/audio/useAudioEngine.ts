@@ -7,9 +7,11 @@ import {
   type PitchFrame,
 } from './pitchEngine';
 
-const EMPTY_FRAME: PitchFrame = {
+export const EMPTY_FRAME: PitchFrame = {
   active: false,
   rms: 0,
+  rawRms: 0,
+  rawPeak: 0,
   frequency: null,
   clarity: 0,
   midi: null,
@@ -36,6 +38,8 @@ export function useAudioEngine(settings: UserSettings) {
   const [frame, setFrame] = useState<PitchFrame>(EMPTY_FRAME);
   const [isRecording, setIsRecording] = useState(false);
   const [rawAudioVerified, setRawAudioVerified] = useState<boolean | null>(null);
+  const [inputLabel, setInputLabel] = useState('');
+  const [inputProcessed, setInputProcessed] = useState(false);
 
   if (!engineRef.current) {
     engineRef.current = new GuitarAudioEngine();
@@ -106,6 +110,8 @@ export function useAudioEngine(settings: UserSettings) {
           setSelectedDeviceId(deviceId);
         }
         setRawAudioVerified(engine.isBrowserNoiseSuppressionOff());
+        setInputLabel(engine.getInputLabel());
+        setInputProcessed(engine.isInputProcessed());
         setConnected(true);
       } catch (err) {
         if (err instanceof StartCancelledError || attempt !== attemptRef.current) return;
@@ -167,6 +173,8 @@ export function useAudioEngine(settings: UserSettings) {
     frame,
     isRecording,
     rawAudioVerified,
+    inputLabel,
+    inputProcessed,
     start,
     stop,
     switchDevice,

@@ -39,6 +39,9 @@ interface AudioBarProps {
   isGuitarTuned?: boolean;
   rawAudioVerified?: boolean | null;
   onOpenTuneWizard?: () => void;
+  /** Калибровка есть именно для этого устройства, входа и гитары */
+  calibrated?: boolean;
+  onOpenCalibration?: () => void;
   /** Slim single-row mode for non-playing tabs (Songs, Progress, Settings) */
   compact?: boolean;
 }
@@ -59,6 +62,8 @@ export const AudioBar: React.FC<AudioBarProps> = ({
   isGuitarTuned = false,
   rawAudioVerified = null,
   onOpenTuneWizard,
+  calibrated = false,
+  onOpenCalibration,
   compact = false,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -469,6 +474,16 @@ export const AudioBar: React.FC<AudioBarProps> = ({
                 {settings.inputGain.toFixed(1)}x
               </span>
             </label>
+
+            {onOpenCalibration && (
+              <button
+                onClick={onOpenCalibration}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 font-semibold text-sky-200 hover:bg-sky-500/20 cursor-pointer"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                {calibrated ? 'Микрофон откалиброван ✓' : 'Калибровка микрофона'}
+              </button>
+            )}
 
             {connected && rawAudioVerified !== null && (
               <span

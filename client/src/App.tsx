@@ -33,7 +33,16 @@ import {
   type UserSettings,
 } from '../../shared/types';
 import { api } from './api/client';
-import { useAudioEngine } from './audio/useAudioEngine';
+import { EMPTY_FRAME, useAudioEngine } from './audio/useAudioEngine';
+import { CALIBRATION_LISTEN, type CalibrationResult } from './audio/micCalibration';
+import {
+  applyMicProfile,
+  loadLastInput,
+  loadMicProfile,
+  saveLastInput,
+  saveMicProfile,
+  splitSettingsPatch,
+} from './audio/micProfile';
 import { INSTRUMENT_PRESETS } from './audio/instrumentPresets';
 import { TUNING_PRESETS } from './audio/musicTheory';
 import { getEffectiveTuning } from './audio/effectiveTuning';
@@ -58,6 +67,7 @@ import { KaraokeView } from './components/KaraokeView';
 import { PostureCoachView } from './components/PostureCoachView';
 import { SettingsView } from './components/SettingsView';
 import { PrePracticeTunerModal } from './components/PrePracticeTunerModal';
+import { MicCalibrationModal } from './components/MicCalibrationModal';
 import { AuthGate } from './components/AuthGate';
 
 type TabId =
@@ -151,7 +161,21 @@ const NO_BEST_BPM: Record<string, number> = {};
 export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('journey');
-  const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
+  const [sharedSettings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
+  // Микрофон у каждого устройства свой: усиление и пороги берём из профиля в этом браузере
+  const [micInput, setMicInput] = useState(loadLastInput);
+  const [micProfileVersion, setMicProfileVersion] = useState(0);
+  const [calibrating, setCalibrating] = useState(false);
+  const [calibrationHintHidden, setCalibrationHintHidden] = useState(false);
+  const micProfile = useMemo(
+    () => loadMicProfile(micInput, sharedSettings.guitarType),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- версия меняется при записи профиля
+    [micInput, sharedSettings.guitarType, micProfileVersion]
+  );
+  const settings = useMemo(
+    () => applyMicProfile(sharedSettings, micProfile),
+    [sharedSettings, micProfile]
+  );
   const [stats, setStats] = useState<ProgressStats | null>(null);
   const [recordings, setRecordings] = useState<RecordingItem[]>([]);
   const [diaryEntries, setDiaryEntries] = useState<DiaryEntry[]>([]);
@@ -174,7 +198,19 @@ export function App() {
   const lastToolsTabRef = useRef<TabId>('tuner');
   const lastSongsTabRef = useRef<TabId>('karaoke');
 
-  const audio = useAudioEngine(settings);
+  const listenSettings = useMemo(
+    () => (calibrating ? { ...settings, ...CALIBRATION_LISTEN, monitorEnabled: false } : settings),
+    [calibrating, settings]
+  );
+  const audio = useAudioEngine(listenSettings);
+  // Во время калибровки уроки и игры под окном не должны принимать её ноты за игру
+  const playFrame = calibrating ? EMPTY_FRAME : audio.frame;
+
+  useEffect(() => {
+    if (!audio.inputLabel) return;
+    setMicInput(audio.inputLabel);
+    saveLastInput(audio.inputLabel);
+  }, [audio.inputLabel]);
 
   const navigateToTab = useCallback((tab: TabId) => {
     const sec = getSectionForTab(tab);
@@ -250,6 +286,7 @@ export function App() {
     setAuthStatus({ setupRequired: false, authenticated: false, username: null });
   }, [audio]);
 
+  const { guitarType } = sharedSettings;
   const handleUpdateSettings = useCallback(async (patch: Partial<UserSettings>) => {
     const request = ++settingsRequestRef.current;
     if (
@@ -265,14 +302,38 @@ export function App() {
         // ignore
       }
     }
-    setSettings((prev) => ({ ...prev, ...patch }));
+    // До первого включения микрофона вход неизвестен: тогда всё сохраняем как общее
+    const { shared, mic } = micInput ? splitSettingsPatch(patch) : { shared: patch, mic: {} };
+    if (Object.keys(mic).length > 0) {
+      saveMicProfile(micInput, guitarType, mic);
+      setMicProfileVersion((v) => v + 1);
+    }
+    if (Object.keys(shared).length === 0) return;
+    setSettings((prev) => ({ ...prev, ...shared }));
     try {
-      const saved = await api.saveSettings(patch);
+      const saved = await api.saveSettings(shared);
       if (request === settingsRequestRef.current) setSettings(saved);
     } catch (err) {
       console.error('Failed to persist settings:', err);
     }
-  }, []);
+  }, [micInput, guitarType]);
+
+  const handleCalibrated = useCallback(
+    (result: CalibrationResult) => {
+      saveMicProfile(micInput, guitarType, {
+        ...result.tuning,
+        quality: result.quality,
+        calibratedAt: new Date().toISOString(),
+      });
+      setMicProfileVersion((v) => v + 1);
+    },
+    [micInput, guitarType]
+  );
+  const openCalibration = useCallback(() => {
+    setCalibrating(true);
+    void startAudio();
+  }, [startAudio]);
+  const closeCalibration = useCallback(() => setCalibrating(false), []);
 
   const handleSelectGuitarType = useCallback(
     async (guitarType: GuitarType) => {
@@ -501,8 +562,36 @@ export function App() {
           isGuitarTuned={isGuitarTuned}
           rawAudioVerified={audio.rawAudioVerified}
           onOpenTuneWizard={handleOpenTuneWizard}
+          calibrated={Boolean(micProfile?.calibratedAt)}
+          onOpenCalibration={openCalibration}
           compact={!isPlayingScreen}
         />
+
+        {audio.connected &&
+          isPlayingScreen &&
+          !micProfile?.calibratedAt &&
+          !calibrationHintHidden && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-100">
+              <span className="flex-1 min-w-52">
+                Микрофон на этом устройстве ещё не откалиброван. Полминуты — и ноты будут
+                распознаваться точнее.
+              </span>
+              <div className="flex gap-2">
+                <button
+                  onClick={openCalibration}
+                  className="rounded-xl bg-sky-400 px-3 py-2 font-bold text-slate-950 hover:bg-sky-300 cursor-pointer"
+                >
+                  Откалибровать
+                </button>
+                <button
+                  onClick={() => setCalibrationHintHidden(true)}
+                  className="rounded-xl px-3 py-2 font-semibold text-sky-200 hover:bg-sky-500/15 cursor-pointer"
+                >
+                  Позже
+                </button>
+              </div>
+            </div>
+          )}
 
         {activeTab === 'journey' && (
           <JourneyView
@@ -521,7 +610,7 @@ export function App() {
             stats={stats}
             completedLessonIds={stats?.completedLessonIds ?? []}
             initialLessonId={targetLessonId}
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             isRecording={audio.isRecording}
             settings={settings}
@@ -537,7 +626,7 @@ export function App() {
 
         {activeTab === 'notes' && (
           <NoteTrainerView
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             settings={settings}
             onConnect={connectAudio}
@@ -548,7 +637,7 @@ export function App() {
         {activeTab === 'speed' && (
           <SpeedTrainerView
             bestBpmByLesson={stats?.bestBpmByLesson ?? NO_BEST_BPM}
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             settings={settings}
             onConnect={connectAudio}
@@ -559,7 +648,7 @@ export function App() {
 
         {activeTab === 'chords' && (
           <ChordTrainerView
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             settings={settings}
             onConnect={connectAudio}
@@ -569,7 +658,7 @@ export function App() {
 
         {activeTab === 'ear' && (
           <EarTrainingView
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             settings={settings}
             onConnect={connectAudio}
@@ -579,7 +668,7 @@ export function App() {
 
         {activeTab === 'arcade' && (
           <ArcadeGamesView
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             settings={settings}
             onConnect={connectAudio}
@@ -589,7 +678,7 @@ export function App() {
 
         {activeTab === 'metronome' && (
           <MetronomeView
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             settings={settings}
             onConnect={connectAudio}
@@ -599,7 +688,7 @@ export function App() {
 
         {activeTab === 'tuner' && (
           <TunerView
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             onConnect={connectAudio}
             referenceVolume={settings.referenceVolume}
@@ -614,7 +703,7 @@ export function App() {
 
         {activeTab === 'freeplay' && (
           <FreePlayView
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             isRecording={audio.isRecording}
             settings={settings}
@@ -627,7 +716,7 @@ export function App() {
 
         {activeTab === 'posture' && (
           <PostureCoachView
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             settings={settings}
             onConnectMic={connectAudio}
@@ -637,7 +726,7 @@ export function App() {
         {activeTab === 'karaoke' && (
           <KaraokeView
             customChordSongs={customChordSongs}
-            frame={audio.frame}
+            frame={playFrame}
             connected={audio.connected}
             settings={settings}
             effectiveOffset={effectiveOffset}
@@ -676,6 +765,9 @@ export function App() {
             onSelectGuitarType={(gt) => void handleSelectGuitarType(gt)}
             onUpdateSettings={handleUpdateSettings}
             onLogout={() => void handleLogout()}
+            micInput={micInput}
+            calibratedAt={micProfile?.calibratedAt}
+            onOpenCalibration={openCalibration}
           />
         )}
       </main>
@@ -717,9 +809,24 @@ export function App() {
         onOpenDiary={() => navigateToTab('progress')}
       />
 
+      {calibrating && (
+        <MicCalibrationModal
+          frame={audio.frame}
+          connected={audio.connected}
+          connecting={audio.connecting}
+          error={audio.error}
+          inputLabel={micInput}
+          inputProcessed={audio.inputProcessed}
+          settings={sharedSettings}
+          onConnect={connectAudio}
+          onComplete={handleCalibrated}
+          onClose={closeCalibration}
+        />
+      )}
+
       <PrePracticeTunerModal
         open={tunerModalOpen}
-        frame={audio.frame}
+        frame={playFrame}
         connected={audio.connected}
         referenceVolume={settings.referenceVolume}
         synthTimbre={activePreset.synthTimbre}
