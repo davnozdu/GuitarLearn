@@ -209,6 +209,7 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
       <Fretboard
         fretCount={preset.fretCount}
         detectedPosition={detectedPosition}
+        detectedNoteName={frame.noteName}
         isBuzzing={frame.buzzing}
         signalRms={frame.rms}
         leftHanded={settings.leftHanded}

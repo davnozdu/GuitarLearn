@@ -87,7 +87,13 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
   }, [drill.id, drill.bpm, bestBpmByLesson]);
 
   const currentStep = drill.steps[stepIndex] ?? null;
-  const nextStep = drill.steps[(stepIndex + 1) % drill.steps.length] ?? null;
+  const upcomingSteps = useMemo(() => {
+    if (drill.steps.length === 0) return [];
+    return [
+      drill.steps[(stepIndex + 1) % drill.steps.length],
+      drill.steps[(stepIndex + 2) % drill.steps.length],
+    ];
+  }, [drill.steps, stepIndex]);
 
   const targetFreq = currentStep
     ? midiToFrequency(fretToMidi(currentStep.string, currentStep.fret))
@@ -564,8 +570,10 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
         <Fretboard
           fretCount={preset.fretCount}
           targetStep={currentStep}
-          nextStep={nextStep}
+          upcomingSteps={upcomingSteps}
           detectedPosition={detectedPosition}
+          detectedNoteName={frame.noteName}
+          centsToTarget={centsToTarget}
           isMatched={isMatchedNow}
           isBuzzing={frame.buzzing}
           holdProgress={holdProgress}

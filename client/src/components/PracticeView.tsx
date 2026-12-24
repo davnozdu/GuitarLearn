@@ -11,6 +11,9 @@ import {
   ChevronRight,
   Repeat,
   GraduationCap,
+  VolumeX,
+  Megaphone,
+  ArrowRight,
 } from 'lucide-react';
 import type {
   Lesson,
@@ -36,6 +39,12 @@ import {
   INSTRUMENT_PRESETS,
   getRightHandHint,
 } from '../audio/instrumentPresets';
+import {
+  describeStepShort,
+  isVoiceSupported,
+  speakStepInstruction,
+  stopVoiceCoach,
+} from '../audio/voiceCoach';
 import { playFretNote, playMetronomeClick, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
 import { api } from '../api/client';
@@ -147,6 +156,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [recordTakeEnabled, setRecordTakeEnabled] = useState(false);
   const [metronomeBeat, setMetronomeBeat] = useState(0);
   const [showMentorPlan, setShowMentorPlan] = useState(true);
+  const [voiceGuideEnabled, setVoiceGuideEnabled] = useState(false);
 
   const holdStartRef = useRef<number | null>(null);
   const cooldownUntilRef = useRef<number>(0);
@@ -179,7 +189,42 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   const effectiveBpm = Math.max(30, Math.round(bpm * speedScale));
   const currentStep = lesson?.steps[stepIndex] ?? null;
-  const nextStep = lesson?.steps[stepIndex + 1] ?? null;
+  const upcomingSteps = useMemo(() => {
+    if (!lesson) return [];
+    const list = [];
+    const endIdx = loopEnabled
+      ? Math.min(lesson.steps.length - 1, Math.max(loopStart, loopEnd))
+      : lesson.steps.length - 1;
+    const startIdx = loopEnabled ? Math.max(0, Math.min(loopStart, endIdx)) : 0;
+
+    for (let offset = 1; offset <= 2; offset++) {
+      let idx = stepIndex + offset;
+      if (idx > endIdx) {
+        if (loopEnabled && endIdx >= startIdx) {
+          idx = startIdx + ((idx - startIdx) % (endIdx - startIdx + 1));
+        } else {
+          break;
+        }
+      }
+      if (lesson.steps[idx]) list.push(lesson.steps[idx]);
+    }
+    return list;
+  }, [lesson, stepIndex, loopEnabled, loopStart, loopEnd]);
+
+  // Speak step prompt automatically when voice coach is enabled
+  useEffect(() => {
+    if (!active || !voiceGuideEnabled || !currentStep || finishedSummary) {
+      return;
+    }
+    speakStepInstruction(currentStep);
+  }, [active, voiceGuideEnabled, stepIndex, currentStep, finishedSummary]);
+
+  useEffect(() => {
+    if (!active || !voiceGuideEnabled) {
+      stopVoiceCoach();
+    }
+    return () => stopVoiceCoach();
+  }, [active, voiceGuideEnabled]);
 
   const targetMidi = currentStep
     ? fretToMidi(currentStep.string, currentStep.fret)
@@ -758,6 +803,26 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 Петля A–B {loopEnabled ? `(${loopStart + 1}–${loopEnd + 1})` : ''}
               </button>
 
+              {/* Optional Voice Guide Toggle */}
+              {isVoiceSupported() && (
+                <button
+                  onClick={() => setVoiceGuideEnabled((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold cursor-pointer ${
+                    voiceGuideEnabled
+                      ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Голосом озвучивает струну, лад и палец каждого следующего шага"
+                >
+                  {voiceGuideEnabled ? (
+                    <Megaphone className="w-3.5 h-3.5" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  )}
+                  Голос: {voiceGuideEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+                </button>
+              )}
+
               {/* Record take checkbox */}
               <label className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 cursor-pointer select-none">
                 <input
@@ -857,12 +922,84 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             </div>
           )}
 
+          {/* Lookahead 3-Step Strip: Сейчас -> Далее -> Потом */}
+          {currentStep && !finishedSummary && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 flex items-center gap-2.5">
+                <span
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-sm font-black text-slate-950 shrink-0"
+                  style={{ backgroundColor: FINGER_INFO[currentStep.finger].color }}
+                >
+                  {FINGER_INFO[currentStep.finger].short}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                    Сейчас нажать
+                  </div>
+                  <div className="text-xs font-bold text-white truncate">
+                    {describeStepShort(currentStep)}
+                  </div>
+                </div>
+              </div>
+
+              {upcomingSteps[0] ? (
+                <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 flex items-center gap-2.5">
+                  <ArrowRight className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-xs font-black text-slate-950 shrink-0 opacity-90"
+                    style={{ backgroundColor: FINGER_INFO[upcomingSteps[0].finger].color }}
+                  >
+                    {FINGER_INFO[upcomingSteps[0].finger].short}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                      Далее (+1)
+                    </div>
+                    <div className="text-xs font-semibold text-slate-100 truncate">
+                      {describeStepShort(upcomingSteps[0])}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-800/70 bg-slate-900/40 px-3 py-2 flex items-center text-xs text-slate-500">
+                  Финальная нота урока!
+                </div>
+              )}
+
+              {upcomingSteps[1] ? (
+                <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 flex items-center gap-2.5 opacity-80">
+                  <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
+                  <span
+                    className="flex h-6 w-6 items-center justify-center rounded-md text-[11px] font-black text-slate-950 shrink-0"
+                    style={{ backgroundColor: FINGER_INFO[upcomingSteps[1].finger].color }}
+                  >
+                    {FINGER_INFO[upcomingSteps[1].finger].short}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Потом (+2)
+                    </div>
+                    <div className="text-xs text-slate-300 truncate">
+                      {describeStepShort(upcomingSteps[1])}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-800/50 bg-slate-900/30 px-3 py-2 flex items-center text-xs text-slate-500">
+                  —
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Animated Interactive Fretboard */}
           <Fretboard
             fretCount={visibleFretCount}
             targetStep={!finishedSummary ? currentStep : null}
-            nextStep={!finishedSummary ? nextStep : null}
+            upcomingSteps={!finishedSummary ? upcomingSteps : []}
             detectedPosition={detectedPosition}
+            detectedNoteName={frame.noteName}
+            centsToTarget={centsToTarget}
             isMatched={isTargetMatchedNow}
             isBuzzing={frame.buzzing}
             holdProgress={holdProgress}
