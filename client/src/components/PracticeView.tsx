@@ -21,6 +21,9 @@ import {
   Minimize2,
   Drum,
   ListMusic,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import type {
   AiAnalysisResponse,
@@ -177,7 +180,14 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
   const [recordTakeEnabled, setRecordTakeEnabled] = useState(false);
   const [metronomeBeat, setMetronomeBeat] = useState(0);
-  const [showMentorPlan, setShowMentorPlan] = useState(true);
+  const [showMentorPlan, setShowMentorPlan] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('guitarlearn_hide_plan') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [optionsDrawerOpen, setOptionsDrawerOpen] = useState(false);
   const [voiceGuideEnabled, setVoiceGuideEnabled] = useState(false);
   const [showTabHighway, setShowTabHighway] = useState(true);
   const [zenMode, setZenMode] = useState(false);
@@ -865,45 +875,71 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         </div>
       )}
 
-      {/* Personal Daily Mentor Plan Banner */}
-      {showMentorPlan && !active && (
-        <div className="rounded-2xl border border-emerald-500/25 bg-gradient-to-r from-emerald-950/50 via-slate-900/80 to-sky-950/40 p-4">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <GraduationCap className="w-5 h-5 text-emerald-400" />
-              <span className="text-sm font-bold text-white">
-                План наставника на сегодня
-              </span>
-            </div>
-            <button
-              onClick={() => setShowMentorPlan(false)}
-              className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
-            >
-              Свернуть
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-            {dailyPlan.map((task) => (
+      {/* Personal Daily Mentor Plan Banner (collapsible & remembered) */}
+      {!active && (
+        showMentorPlan ? (
+          <div className="rounded-2xl border border-emerald-500/25 bg-gradient-to-r from-emerald-950/50 via-slate-900/80 to-sky-950/40 p-3.5 sm:p-4">
+            <div className="flex items-center justify-between mb-2.5">
+              <div className="flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-emerald-400" />
+                <span className="text-xs sm:text-sm font-bold text-white">
+                  План наставника на сегодня
+                </span>
+              </div>
               <button
-                key={task.step}
                 onClick={() => {
-                  if (task.actionTab === 'lessons' && task.lessonId) {
-                    setSelectedLessonId(task.lessonId);
-                  } else {
-                    onNavigateTab(task.actionTab);
+                  setShowMentorPlan(false);
+                  try {
+                    localStorage.setItem('guitarlearn_hide_plan', '1');
+                  } catch {
+                    // ignore
                   }
                 }}
-                className="text-left rounded-xl border border-slate-800/90 bg-slate-950/65 p-3 hover:border-emerald-500/40 transition cursor-pointer"
+                className="text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
               >
-                <div className="text-[11px] font-bold text-emerald-400">{task.step}</div>
-                <div className="text-xs font-bold text-white mt-0.5">{task.title}</div>
-                <div className="text-[11px] text-slate-400 mt-1 line-clamp-2">
-                  {task.reason}
-                </div>
+                Свернуть
               </button>
-            ))}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              {dailyPlan.map((task) => (
+                <button
+                  key={task.step}
+                  onClick={() => {
+                    if (task.actionTab === 'lessons' && task.lessonId) {
+                      setSelectedLessonId(task.lessonId);
+                    } else {
+                      onNavigateTab(task.actionTab);
+                    }
+                  }}
+                  className="text-left rounded-xl border border-slate-800/90 bg-slate-950/65 p-2.5 hover:border-emerald-500/40 transition cursor-pointer"
+                >
+                  <div className="text-[11px] font-bold text-emerald-400">{task.step}</div>
+                  <div className="text-xs font-bold text-white mt-0.5">{task.title}</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">
+                    {task.reason}
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex justify-end">
+            <button
+              onClick={() => {
+                setShowMentorPlan(true);
+                try {
+                  localStorage.removeItem('guitarlearn_hide_plan');
+                } catch {
+                  // ignore
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:border-emerald-500/40 transition cursor-pointer"
+            >
+              <GraduationCap className="w-3.5 h-3.5" />
+              Показать план наставника на сегодня
+            </button>
+          </div>
+        )
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -1023,173 +1059,207 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               </div>
             </div>
 
-            {/* Mode + Speed Multiplier + A-B Loop + Record Take */}
-            <div className="mt-4 flex flex-wrap items-center gap-2.5 pt-3 border-t border-slate-800/80 text-xs">
-              <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1">
-                <button
-                  onClick={() => setMode('wait')}
-                  className={`rounded-lg px-3 py-1.5 font-medium transition cursor-pointer ${
-                    mode === 'wait'
-                      ? 'bg-emerald-500/20 text-emerald-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Режим ожидания
-                </button>
-                <button
-                  onClick={() => setMode('metronome')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition cursor-pointer ${
-                    mode === 'metronome'
-                      ? 'bg-sky-500/20 text-sky-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Timer className="w-3.5 h-3.5" />
-                  С метрономом
-                </button>
+            {/* Clean 2-tier toolbar: Primary (Mode + Speed + Options toggle) and collapsible Secondary options */}
+            <div className="mt-4 pt-3 border-t border-slate-800/80 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1">
+                    <button
+                      onClick={() => setMode('wait')}
+                      className={`rounded-lg px-3 py-1.5 font-medium transition cursor-pointer ${
+                        mode === 'wait'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Режим ожидания
+                    </button>
+                    <button
+                      onClick={() => setMode('metronome')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition cursor-pointer ${
+                        mode === 'metronome'
+                          ? 'bg-sky-500/20 text-sky-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Timer className="w-3.5 h-3.5" />
+                      С метрономом
+                    </button>
+                  </div>
+
+                  {/* Drum Groove selector when Metronome mode is active */}
+                  {mode === 'metronome' && (
+                    <div className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5">
+                      <Drum className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                      <select
+                        value={groovePattern}
+                        onChange={(e) => setGroovePattern(e.target.value as DrumPatternId)}
+                        className="bg-transparent text-xs font-semibold text-sky-200 focus:outline-none cursor-pointer"
+                        title="Барабанный ритм-аккомпанемент вместо простого клика"
+                      >
+                        {DRUM_PATTERNS.map((p) => (
+                          <option key={p.id} value={p.id} className="bg-slate-900 text-slate-100">
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* Speed slowdown pills (50% / 75% / 100% / 115%) */}
+                  <div className="inline-flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
+                    {[0.5, 0.75, 1, 1.15].map((sc) => (
+                      <button
+                        key={sc}
+                        onClick={() => setSpeedScale(sc)}
+                        className={`rounded-lg px-2 py-1 font-mono font-semibold cursor-pointer ${
+                          speedScale === sc
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {Math.round(sc * 100)}%
+                      </button>
+                    ))}
+                    <span className="px-2 font-mono font-bold text-white">
+                      {effectiveBpm} BPM
+                    </span>
+                    {active && mode === 'metronome' && (
+                      <div className="flex gap-1 pr-1.5">
+                        {[1, 2, 3, 4].map((b) => (
+                          <span
+                            key={b}
+                            className={`h-2 w-2 rounded-full transition ${
+                              metronomeBeat === b
+                                ? b === 1
+                                  ? 'bg-amber-400 scale-125'
+                                  : 'bg-sky-400'
+                                : 'bg-slate-700'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Secondary options drawer toggle (keeps main controls crisp!) */}
+                {(() => {
+                  const activeExtraCount =
+                    (memoryStage > 0 ? 1 : 0) +
+                    (loopEnabled ? 1 : 0) +
+                    (voiceGuideEnabled ? 1 : 0) +
+                    (recordTakeEnabled ? 1 : 0);
+                  return (
+                    <button
+                      onClick={() => setOptionsDrawerOpen((o) => !o)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold transition cursor-pointer ${
+                        optionsDrawerOpen || activeExtraCount > 0
+                          ? 'border-purple-400/45 bg-purple-500/15 text-purple-200'
+                          : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>Опции</span>
+                      {activeExtraCount > 0 && (
+                        <span className="rounded-md bg-purple-400/25 px-1.5 py-0.5 text-[10px] font-black text-purple-100">
+                          {activeExtraCount}
+                        </span>
+                      )}
+                      {optionsDrawerOpen ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  );
+                })()}
               </div>
 
-              {/* Drum Groove selector when Metronome mode is active */}
-              {mode === 'metronome' && (
-                <div className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-1">
-                  <Drum className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                  <select
-                    value={groovePattern}
-                    onChange={(e) => setGroovePattern(e.target.value as DrumPatternId)}
-                    className="bg-transparent text-xs font-semibold text-sky-200 focus:outline-none cursor-pointer"
-                    title="Барабанный ритм-аккомпанемент вместо простого клика"
-                  >
-                    {DRUM_PATTERNS.map((p) => (
-                      <option key={p.id} value={p.id} className="bg-slate-900 text-slate-100">
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* Memory Mode toggle (3 progressive stages) */}
-              <button
-                onClick={cycleMemoryStage}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold cursor-pointer transition ${
-                  memoryStage > 0
-                    ? 'border-purple-400/50 bg-purple-500/20 text-purple-200'
-                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                }`}
-                title="Режим запоминания: постепенно скрывает подсказки (100% → призрак → слепой режим с автоподсказкой при паузе >3с)"
-              >
-                <Brain className="w-3.5 h-3.5" />
-                {memoryLabel}
-              </button>
-
-              {/* Scrolling Tablature toggle */}
-              <button
-                onClick={() => setShowTabHighway((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold cursor-pointer transition ${
-                  showTabHighway
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                }`}
-                title="Показать / скрыть бегущую табулатуру над грифом"
-              >
-                <ListMusic className="w-3.5 h-3.5" />
-                Табы
-              </button>
-
-              {/* Speed slowdown pills (50% / 75% / 100% / 115%) */}
-              <div className="inline-flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
-                {[0.5, 0.75, 1, 1.15].map((sc) => (
+              {/* Collapsible Trainer Options Row */}
+              {optionsDrawerOpen && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800/90 bg-slate-950/70 p-2.5">
                   <button
-                    key={sc}
-                    onClick={() => setSpeedScale(sc)}
-                    className={`rounded-lg px-2 py-1 font-mono font-semibold cursor-pointer ${
-                      speedScale === sc
-                        ? 'bg-amber-500/20 text-amber-300'
-                        : 'text-slate-400 hover:text-slate-200'
+                    onClick={() => setShowTabHighway((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold cursor-pointer transition ${
+                      showTabHighway
+                        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    {Math.round(sc * 100)}%
+                    <ListMusic className="w-3.5 h-3.5" />
+                    Табулатура: {showTabHighway ? 'ВКЛ' : 'ВЫКЛ'}
                   </button>
-                ))}
-                <span className="px-2 font-mono font-bold text-white">
-                  {effectiveBpm} BPM
-                </span>
-                {active && mode === 'metronome' && (
-                  <div className="flex gap-1 pr-1.5">
-                    {[1, 2, 3, 4].map((b) => (
-                      <span
-                        key={b}
-                        className={`h-2 w-2 rounded-full transition ${
-                          metronomeBeat === b
-                            ? b === 1
-                              ? 'bg-amber-400 scale-125'
-                              : 'bg-sky-400'
-                            : 'bg-slate-700'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
 
-              {/* A-B Section Loop toggle */}
-              <button
-                onClick={() => {
-                  const next = !loopEnabled;
-                  setLoopEnabled(next);
-                  if (next) {
-                    setLoopStart(stepIndex);
-                    setLoopEnd(Math.min(lesson.steps.length - 1, stepIndex + 5));
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold cursor-pointer ${
-                  loopEnabled
-                    ? 'border-purple-400/50 bg-purple-500/20 text-purple-200'
-                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Repeat className="w-3.5 h-3.5" />
-                Петля A–B {loopEnabled ? `(${loopStart + 1}–${loopEnd + 1})` : ''}
-              </button>
+                  <button
+                    onClick={cycleMemoryStage}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold cursor-pointer transition ${
+                      memoryStage > 0
+                        ? 'border-purple-400/50 bg-purple-500/20 text-purple-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                    }`}
+                    title="Постепенно скрывает подсказки (100% → призрак → слепой режим)"
+                  >
+                    <Brain className="w-3.5 h-3.5" />
+                    {memoryLabel}
+                  </button>
 
-              {/* Optional Voice Guide Toggle */}
-              {isVoiceSupported() && (
-                <button
-                  onClick={() => setVoiceGuideEnabled((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold cursor-pointer ${
-                    voiceGuideEnabled
-                      ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
-                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                  }`}
-                  title="Голосом озвучивает струну, лад и палец каждого следующего шага"
-                >
-                  {voiceGuideEnabled ? (
-                    <Megaphone className="w-3.5 h-3.5" />
-                  ) : (
-                    <VolumeX className="w-3.5 h-3.5" />
+                  <button
+                    onClick={() => {
+                      const next = !loopEnabled;
+                      setLoopEnabled(next);
+                      if (next) {
+                        setLoopStart(stepIndex);
+                        setLoopEnd(Math.min(lesson.steps.length - 1, stepIndex + 5));
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold cursor-pointer ${
+                      loopEnabled
+                        ? 'border-purple-400/50 bg-purple-500/20 text-purple-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Repeat className="w-3.5 h-3.5" />
+                    Петля A–B {loopEnabled ? `(${loopStart + 1}–${loopEnd + 1})` : ''}
+                  </button>
+
+                  {isVoiceSupported() && (
+                    <button
+                      onClick={() => setVoiceGuideEnabled((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-semibold cursor-pointer ${
+                        voiceGuideEnabled
+                          ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {voiceGuideEnabled ? (
+                        <Megaphone className="w-3.5 h-3.5" />
+                      ) : (
+                        <VolumeX className="w-3.5 h-3.5" />
+                      )}
+                      Голос: {voiceGuideEnabled ? 'ВКЛ' : 'ВЫКЛ'}
+                    </button>
                   )}
-                  Голос: {voiceGuideEnabled ? 'ВКЛ' : 'ВЫКЛ'}
-                </button>
-              )}
 
-              {/* Record take checkbox */}
-              <label className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={recordTakeEnabled}
-                  onChange={(e) => setRecordTakeEnabled(e.target.checked)}
-                  disabled={active}
-                  className="accent-rose-500"
-                />
-                <CircleDot
-                  className={`w-3.5 h-3.5 ${
-                    isRecording ? 'text-rose-500 animate-pulse' : 'text-rose-400'
-                  }`}
-                />
-                <span className="text-slate-200">
-                  {isRecording ? 'Идёт запись...' : 'Записать дубль'}
-                </span>
-              </label>
+                  <label className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={recordTakeEnabled}
+                      onChange={(e) => setRecordTakeEnabled(e.target.checked)}
+                      disabled={active}
+                      className="accent-rose-500"
+                    />
+                    <CircleDot
+                      className={`w-3.5 h-3.5 ${
+                        isRecording ? 'text-rose-500 animate-pulse' : 'text-rose-400'
+                      }`}
+                    />
+                    <span className="text-slate-200">
+                      {isRecording ? 'Идёт запись...' : 'Записать дубль'}
+                    </span>
+                  </label>
+                </div>
+              )}
             </div>
 
             {/* A-B Loop Range Sliders */}

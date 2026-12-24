@@ -12,6 +12,8 @@ import {
   Timer,
   LogOut,
   Ear,
+  GraduationCap,
+  Wrench,
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
@@ -46,30 +48,58 @@ type TabId =
   | 'lessons'
   | 'speed'
   | 'chords'
-  | 'metronome'
   | 'ear'
+  | 'songs'
   | 'tuner'
+  | 'metronome'
   | 'freeplay'
   | 'progress'
-  | 'songs'
   | 'settings';
 
-const TABS: {
-  id: TabId;
+type SectionId = 'learn' | 'songs' | 'tools' | 'progress' | 'settings';
+
+const PRIMARY_NAV: {
+  id: Exclude<SectionId, 'settings'>;
   label: string;
+  defaultTab: TabId;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'lessons', label: 'Уроки', icon: BookOpen },
-  { id: 'speed', label: 'Скорость', icon: Zap },
-  { id: 'chords', label: 'Аккорды', icon: Layers },
-  { id: 'metronome', label: 'Метроном', icon: Timer },
-  { id: 'ear', label: 'Слух', icon: Ear },
-  { id: 'tuner', label: 'Тюнер', icon: Gauge },
-  { id: 'freeplay', label: 'Свободно', icon: Waves },
-  { id: 'songs', label: 'Песни / GP', icon: Music },
-  { id: 'progress', label: 'Прогресс', icon: BarChart3 },
-  { id: 'settings', label: 'Настройки', icon: Settings },
+  { id: 'learn', label: 'Обучение', defaultTab: 'lessons', icon: GraduationCap },
+  { id: 'songs', label: 'Песни', defaultTab: 'songs', icon: Music },
+  { id: 'tools', label: 'Инструменты', defaultTab: 'tuner', icon: Wrench },
+  { id: 'progress', label: 'Прогресс', defaultTab: 'progress', icon: BarChart3 },
 ];
+
+const LEARN_SUBTABS: {
+  id: TabId;
+  label: string;
+  hint: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'lessons', label: 'Уроки', hint: 'Пошаговый разбор и песни', icon: BookOpen },
+  { id: 'speed', label: 'Скорость', hint: 'Паук и авторазгон BPM', icon: Zap },
+  { id: 'chords', label: 'Аккорды', hint: 'Бой, перебор и связки', icon: Layers },
+  { id: 'ear', label: 'Слух', hint: 'Угадай ноту на грифе', icon: Ear },
+];
+
+const TOOLS_SUBTABS: {
+  id: TabId;
+  label: string;
+  hint: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: 'tuner', label: 'Тюнер', hint: 'Настройка всех 6 струн', icon: Gauge },
+  { id: 'metronome', label: 'Метроном и грувы', hint: 'Ритм и барабаны', icon: Timer },
+  { id: 'freeplay', label: 'Свободная игра', hint: 'Гаммы, осциллограф и запись', icon: Waves },
+];
+
+function getSectionForTab(tab: TabId): SectionId {
+  if (tab === 'lessons' || tab === 'speed' || tab === 'chords' || tab === 'ear') return 'learn';
+  if (tab === 'tuner' || tab === 'metronome' || tab === 'freeplay') return 'tools';
+  if (tab === 'songs') return 'songs';
+  if (tab === 'progress') return 'progress';
+  return 'settings';
+}
 
 export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
@@ -89,8 +119,29 @@ export function App() {
     }
   });
   const pendingStartActionRef = useRef<(() => void) | null>(null);
+  const lastLearnTabRef = useRef<TabId>('lessons');
+  const lastToolsTabRef = useRef<TabId>('tuner');
 
   const audio = useAudioEngine(settings);
+
+  const navigateToTab = useCallback((tab: TabId) => {
+    const sec = getSectionForTab(tab);
+    if (sec === 'learn') lastLearnTabRef.current = tab;
+    if (sec === 'tools') lastToolsTabRef.current = tab;
+    setActiveTab(tab);
+  }, []);
+
+  const navigateToSection = useCallback((sec: Exclude<SectionId, 'settings'>) => {
+    if (sec === 'learn') {
+      setActiveTab(lastLearnTabRef.current);
+    } else if (sec === 'tools') {
+      setActiveTab(lastToolsTabRef.current);
+    } else if (sec === 'songs') {
+      setActiveTab('songs');
+    } else {
+      setActiveTab('progress');
+    }
+  }, []);
 
   const refreshData = useCallback(async () => {
     try {
@@ -160,6 +211,8 @@ export function App() {
   );
 
   const activePreset = INSTRUMENT_PRESETS[settings.guitarType];
+  const activeSection = getSectionForTab(activeTab);
+  const isPlayingScreen = activeSection === 'learn' || activeSection === 'tools';
 
   const markTunedAndResume = useCallback(() => {
     setIsGuitarTuned(true);
@@ -204,10 +257,9 @@ export function App() {
 
   const handleOpenCustomLesson = (lessonId: string) => {
     setTargetLessonId(lessonId);
-    setActiveTab('lessons');
+    navigateToTab('lessons');
   };
 
-  // Auth Gate: first-run admin setup or login screen
   if (!authStatus) {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-slate-400">
@@ -228,57 +280,126 @@ export function App() {
     );
   }
 
+  const activeSubtabs =
+    activeSection === 'learn'
+      ? LEARN_SUBTABS
+      : activeSection === 'tools'
+        ? TOOLS_SUBTABS
+        : null;
+
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-xl">
-        <div className="mx-auto max-w-7xl px-3 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 text-slate-950 shadow-lg shadow-emerald-500/20">
+    <div className="min-h-screen flex flex-col pb-20 md:pb-0">
+      {/* Clean, zero-overflow Top Navbar (only 4 primary sections + Settings/Logout icons!) */}
+      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-xl">
+        <div className="mx-auto max-w-7xl px-3 sm:px-6 h-15 flex items-center justify-between gap-3">
+          {/* Brand Logo */}
+          <button
+            onClick={() => navigateToTab('lessons')}
+            className="flex items-center gap-2.5 shrink-0 text-left cursor-pointer group"
+          >
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 text-slate-950 shadow-lg shadow-emerald-500/20 group-hover:scale-105 transition">
               <Guitar className="w-5 h-5" />
             </div>
-            <div className="hidden md:block">
+            <div>
               <div className="text-base font-black tracking-tight text-white leading-none">
                 GuitarLearn
               </div>
-              <div className="text-[10px] font-medium text-slate-400 mt-0.5">
-                Учитель и тренажёр гитары
+              <div className="hidden sm:block text-[10px] font-medium text-slate-400 mt-0.5">
+                {activePreset.shortLabel} • {activePreset.tuningLabel}
               </div>
             </div>
-          </div>
+          </button>
 
-          <nav className="flex items-center gap-1 overflow-x-auto py-1">
-            {TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
+          {/* Desktop & Tablet Primary Navigation (4 clean tabs — fits effortlessly with zero scroll!) */}
+          <nav className="hidden md:flex items-center gap-1 rounded-2xl border border-slate-800/90 bg-slate-900/70 p-1">
+            {PRIMARY_NAV.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeSection === item.id;
               return (
                 <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition cursor-pointer ${
+                  key={item.id}
+                  onClick={() => navigateToSection(item.id)}
+                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition cursor-pointer ${
                     isActive
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900 border border-transparent'
+                      ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
-                  <span className="hidden sm:inline">{tab.label}</span>
+                  <span>{item.label}</span>
+                  {item.id === 'songs' && (
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                        isActive
+                          ? 'bg-slate-950/20 text-slate-950'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {STARTER_SONGBOOK.length + customSongs.length}
+                    </span>
+                  )}
                 </button>
               );
             })}
+          </nav>
+
+          {/* Right Utility Controls: Settings & Logout */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => setActiveTab('settings')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer border ${
+                activeSection === 'settings'
+                  ? 'border-emerald-500/50 bg-emerald-500/20 text-emerald-300'
+                  : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:text-white hover:border-slate-700'
+              }`}
+              title="Настройки гитары, микрофона, ИИ и сертификатов"
+            >
+              <Settings className="w-4 h-4" />
+              <span className="hidden lg:inline">Настройки</span>
+            </button>
+
             <button
               onClick={() => void handleLogout()}
-              className="ml-1 inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-400 hover:text-rose-300 hover:bg-slate-900 transition cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center rounded-xl border border-slate-800 bg-slate-900/70 p-2 text-slate-400 hover:text-rose-300 hover:border-rose-500/40 transition cursor-pointer"
               title="Выйти из аккаунта"
+              aria-label="Выйти из аккаунта"
             >
               <LogOut className="w-4 h-4" />
             </button>
-          </nav>
+          </div>
         </div>
+
+        {/* Contextual Sub-Navigation Bar (for Обучение or Инструменты) — clean, centered, zero overflow */}
+        {activeSubtabs && (
+          <div className="border-t border-slate-800/70 bg-slate-950/60">
+            <div className="mx-auto max-w-7xl px-3 sm:px-6 py-2 flex items-center justify-center md:justify-start gap-1.5 sm:gap-2 flex-wrap">
+              {activeSubtabs.map((sub) => {
+                const Icon = sub.icon;
+                const isActive = activeTab === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    onClick={() => navigateToTab(sub.id)}
+                    className={`inline-flex items-center gap-2 rounded-xl px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-semibold transition cursor-pointer border ${
+                      isActive
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300 shadow-sm shadow-emerald-950/50'
+                        : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-slate-900/80'
+                    }`}
+                    title={sub.hint}
+                  >
+                    <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    <span>{sub.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3 sm:px-6 py-4 sm:py-5 space-y-4">
+        {/* AudioBar: Full interactive bar on playing screens, slim status pill on non-playing screens */}
         <AudioBar
           connected={audio.connected}
           connecting={audio.connecting}
@@ -295,6 +416,7 @@ export function App() {
           isGuitarTuned={isGuitarTuned}
           rawAudioVerified={audio.rawAudioVerified}
           onOpenTuneWizard={handleOpenTuneWizard}
+          compact={!isPlayingScreen}
         />
 
         {activeTab === 'lessons' && (
@@ -311,7 +433,7 @@ export function App() {
             onStartRecording={audio.startRecording}
             onStopRecording={audio.stopRecording}
             onSessionSaved={() => void refreshData()}
-            onNavigateTab={(t) => setActiveTab(t)}
+            onNavigateTab={(t) => navigateToTab(t)}
             onBeforeStart={handleBeforeStartPractice}
           />
         )}
@@ -338,16 +460,6 @@ export function App() {
           />
         )}
 
-        {activeTab === 'metronome' && (
-          <MetronomeView
-            frame={audio.frame}
-            connected={audio.connected}
-            settings={settings}
-            onConnect={() => void audio.start()}
-            onUpdateSettings={handleUpdateSettings}
-          />
-        )}
-
         {activeTab === 'ear' && (
           <EarTrainingView
             frame={audio.frame}
@@ -355,6 +467,16 @@ export function App() {
             settings={settings}
             onConnect={() => void audio.start()}
             onSessionSaved={() => void refreshData()}
+          />
+        )}
+
+        {activeTab === 'metronome' && (
+          <MetronomeView
+            frame={audio.frame}
+            connected={audio.connected}
+            settings={settings}
+            onConnect={() => void audio.start()}
+            onUpdateSettings={handleUpdateSettings}
           />
         )}
 
@@ -414,6 +536,30 @@ export function App() {
           />
         )}
       </main>
+
+      {/* Mobile Bottom Navigation Bar (4 big thumb-friendly tabs on phones) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-xl px-2 py-1.5">
+        <div className="grid grid-cols-4 gap-1 max-w-md mx-auto">
+          {PRIMARY_NAV.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => navigateToSection(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                  isActive
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       <PrePracticeTunerModal
         open={tunerModalOpen}
