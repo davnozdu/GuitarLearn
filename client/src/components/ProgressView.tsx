@@ -1,6 +1,21 @@
-import React from 'react';
-import { Flame, Clock, Target, Award, Trash2, AlertCircle, Disc3 } from 'lucide-react';
-import type { ProgressStats, RecordingItem } from '../../../shared/types';
+import React, { useState } from 'react';
+import {
+  Flame,
+  Clock,
+  Target,
+  Award,
+  Trash2,
+  AlertCircle,
+  Disc3,
+  Sparkles,
+  CheckCircle2,
+  Loader2,
+} from 'lucide-react';
+import type {
+  AiAnalysisResponse,
+  ProgressStats,
+  RecordingItem,
+} from '../../../shared/types';
 import { api } from '../api/client';
 
 interface ProgressViewProps {
@@ -14,6 +29,24 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   recordings,
   onRefresh,
 }) => {
+  const [aiReport, setAiReport] = useState<AiAnalysisResponse | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  const handleAnalyzeProgress = async () => {
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const report = await api.analyzeWithAi({ scope: 'progress' });
+      setAiReport(report);
+    } catch (err) {
+      setAiError(
+        err instanceof Error ? err.message : 'Не удалось получить анализ от ИИ'
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
   const handleDeleteRecording = async (id: string) => {
     await api.deleteRecording(id);
     onRefresh();
@@ -69,6 +102,93 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             {stats?.completedLessonIds.length ?? 0}
           </div>
         </div>
+      </div>
+
+      {/* AI Progress Coach Analysis Card */}
+      <div className="rounded-2xl border border-purple-500/30 bg-gradient-to-r from-purple-950/40 via-slate-900/80 to-sky-950/30 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-500/20 text-purple-300 shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-white">
+                ИИ-разбор статистики и персональный план
+              </h3>
+              <p className="text-xs text-slate-300">
+                Нейросеть (Ollama / DeepSeek / OpenAI) проанализирует ваши подходы, точность, рекорды BPM и проблемные ноты.
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={handleAnalyzeProgress}
+            disabled={aiLoading}
+            className="inline-flex items-center gap-2 rounded-xl bg-purple-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-purple-400 shadow-lg shadow-purple-500/20 cursor-pointer disabled:opacity-60"
+          >
+            {aiLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4" />
+            )}
+            {aiLoading ? 'Анализирую статистику...' : 'Проанализировать с ИИ'}
+          </button>
+        </div>
+
+        {aiError && (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+            {aiError}
+          </div>
+        )}
+
+        {aiReport && (
+          <div className="rounded-2xl border border-purple-500/25 bg-slate-950/75 p-4 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-sm text-slate-100 leading-relaxed">{aiReport.summary}</p>
+              <span className="rounded-full bg-purple-500/15 px-2.5 py-0.5 text-[10px] font-mono text-purple-300 shrink-0">
+                {aiReport.modelUsed}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              {aiReport.strengths.length > 0 && (
+                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 space-y-1.5">
+                  <div className="font-bold text-emerald-300 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Что уже хорошо
+                  </div>
+                  <ul className="space-y-1 text-emerald-100/90">
+                    {aiReport.strengths.map((item, i) => (
+                      <li key={i}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {aiReport.focusAreas.length > 0 && (
+                <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 space-y-1.5">
+                  <div className="font-bold text-amber-300">Где усилить работу</div>
+                  <ul className="space-y-1 text-amber-100/90">
+                    {aiReport.focusAreas.map((item, i) => (
+                      <li key={i}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {aiReport.nextSteps.length > 0 && (
+                <div className="rounded-xl border border-sky-500/25 bg-sky-500/10 p-3 space-y-1.5">
+                  <div className="font-bold text-sky-300">План на следующее занятие</div>
+                  <ul className="space-y-1 text-sky-100/90">
+                    {aiReport.nextSteps.map((item, i) => (
+                      <li key={i}>• {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 14-day Activity Chart + Problem Notes */}

@@ -161,6 +161,36 @@ export interface AuthStatus {
   username: string | null;
 }
 
+export type AiProviderPreset = 'ollama_local' | 'ollama_cloud' | 'deepseek' | 'openai' | 'custom';
+
+export interface AiConfigPublic {
+  enabled: boolean;
+  provider: AiProviderPreset;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyPreview: string;
+  temperature: number;
+}
+
+export interface AiConfigUpdatePayload {
+  enabled?: boolean;
+  provider?: AiProviderPreset;
+  baseUrl?: string;
+  model?: string;
+  /** Pass empty string only if intentionally clearing key; omit/undefined to keep existing */
+  apiKey?: string;
+  temperature?: number;
+}
+
+export interface AiAnalysisResponse {
+  summary: string;
+  strengths: string[];
+  focusAreas: string[];
+  nextSteps: string[];
+  modelUsed: string;
+}
+
 export interface GuitarProTrackSummary {
   index: number;
   name: string;

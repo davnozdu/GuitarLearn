@@ -11,8 +11,11 @@ import {
   X,
   Search,
   BookOpenCheck,
+  Sparkles,
+  Loader2,
 } from 'lucide-react';
 import type {
+  DifficultyLevel,
   GuitarProParseResult,
   GuitarProTrackSummary,
   Lesson,
@@ -44,6 +47,11 @@ export const SongsView: React.FC<SongsViewProps> = ({
 }) => {
   const [songQuery, setSongQuery] = useState('');
   const [songDiffFilter, setSongDiffFilter] = useState<'all' | 'beginner' | 'easy'>('all');
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiDifficulty, setAiDifficulty] = useState<DifficultyLevel>('beginner');
+  const [aiNoteCount, setAiNoteCount] = useState(16);
+  const [aiFocusProblems, setAiFocusProblems] = useState(true);
+  const [aiGenerating, setAiGenerating] = useState(false);
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
   const [bpm, setBpm] = useState(76);
@@ -192,6 +200,33 @@ export const SongsView: React.FC<SongsViewProps> = ({
     onSongsChanged();
   };
 
+  const handleGenerateAiSong = async (customPrompt?: string) => {
+    const promptToUse = (customPrompt ?? aiPrompt).trim();
+    if (!promptToUse) {
+      setError('Напишите, какую песенку или упражнение придумать.');
+      return;
+    }
+    setAiGenerating(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await api.generateAiSong({
+        prompt: promptToUse,
+        difficulty: aiDifficulty,
+        noteCount: aiNoteCount,
+        focusProblemNotes: aiFocusProblems,
+      });
+      setAiPrompt('');
+      setNotice(`ИИ создал упражнение «${created.title}» (${created.steps.length} нот)!`);
+      onSongsChanged();
+      onPracticeLesson(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка генерации через ИИ');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
   const filteredStarterSongs = starterSongs.filter((s) => {
     if (songDiffFilter !== 'all' && s.difficulty !== songDiffFilter) return false;
     if (!songQuery.trim()) return true;
@@ -304,6 +339,95 @@ export const SongsView: React.FC<SongsViewProps> = ({
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* AI Song & Exercise Generator */}
+      <div className="rounded-2xl border border-purple-500/35 bg-gradient-to-r from-purple-950/50 via-slate-900/80 to-sky-950/40 p-5 space-y-3.5">
+        <div className="flex items-start gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-purple-500/20 text-purple-300 shrink-0">
+            <Sparkles className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-white">
+              ИИ-генератор песен и персональных упражнений
+            </h2>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Попросите подключённую LLM (Ollama / DeepSeek / OpenAI) сочинить простую мелодию, перебор или упражнение именно на ваши проблемные ноты.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 text-[11px]">
+          {[
+            'Лёгкая красивая мелодия на 1-й и 2-й струнах для новичка',
+            'Упражнение на мои проблемные ноты и мизинец',
+            'Спокойный грустный перебор в Ля миноре',
+            'Простой качающий рок-рифф на басовых струнах',
+          ].map((idea) => (
+            <button
+              key={idea}
+              type="button"
+              onClick={() => setAiPrompt(idea)}
+              className="rounded-lg border border-purple-400/25 bg-slate-950/70 px-2.5 py-1 text-purple-200 hover:border-purple-400/60 cursor-pointer"
+            >
+              + {idea}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="text"
+            value={aiPrompt}
+            onChange={(e) => setAiPrompt(e.target.value)}
+            placeholder="Например: придумай весёлую простую песенку на 3 ладах для гиталеле..."
+            className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+          />
+          <button
+            onClick={() => void handleGenerateAiSong()}
+            disabled={aiGenerating}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-purple-500 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-purple-400 shadow-lg shadow-purple-500/20 cursor-pointer disabled:opacity-60 shrink-0"
+          >
+            {aiGenerating ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4" />
+            )}
+            {aiGenerating ? 'Сочиняю...' : 'Сгенерировать и учить'}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+          <select
+            value={aiDifficulty}
+            onChange={(e) => setAiDifficulty(e.target.value as DifficultyLevel)}
+            className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-200"
+          >
+            <option value="beginner">Уровень: С нуля (лады 0–4)</option>
+            <option value="easy">Уровень: Лёгкий (лады 0–7)</option>
+            <option value="intermediate">Уровень: Средний</option>
+          </select>
+
+          <select
+            value={aiNoteCount}
+            onChange={(e) => setAiNoteCount(Number(e.target.value))}
+            className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-200"
+          >
+            <option value={12}>12 нот (короткое)</option>
+            <option value={16}>16 нот (стандарт)</option>
+            <option value={24}>24 ноты (полная мелодия)</option>
+          </select>
+
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={aiFocusProblems}
+              onChange={(e) => setAiFocusProblems(e.target.checked)}
+              className="accent-purple-400"
+            />
+            <span>Учитывать мои проблемные ноты</span>
+          </label>
         </div>
       </div>
 

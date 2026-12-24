@@ -1,8 +1,13 @@
 import type {
+  AiAnalysisResponse,
+  AiConfigPublic,
+  AiConfigUpdatePayload,
   AuthStatus,
   CreateSessionPayload,
+  DifficultyLevel,
   GuitarProParseResult,
   Lesson,
+  NoteAttemptStat,
   PracticeSession,
   ProgressStats,
   RecordingItem,
@@ -122,4 +127,43 @@ export const api = {
   },
   deleteCustomSong: (id: string) =>
     requestJson<{ ok: boolean }>(`/api/songs/${id}`, { method: 'DELETE' }),
+
+  // AI Coach & Song Generator (OpenAI-compatible / Ollama / DeepSeek)
+  getAiConfig: () => requestJson<AiConfigPublic>('/api/ai/config'),
+  saveAiConfig: (patch: AiConfigUpdatePayload) =>
+    requestJson<AiConfigPublic>('/api/ai/config', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  testAiConnection: () =>
+    requestJson<{ ok: boolean; latencyMs: number; model: string; reply: string }>(
+      '/api/ai/test',
+      { method: 'POST' }
+    ),
+  analyzeWithAi: (payload: {
+    scope: 'progress' | 'session';
+    session?: {
+      lessonTitle: string;
+      bpm: number;
+      accuracy: number;
+      avgClarity: number;
+      avgCentsOff: number;
+      durationSec: number;
+      problemNotes: NoteAttemptStat[];
+    };
+  }) =>
+    requestJson<AiAnalysisResponse>('/api/ai/analyze', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  generateAiSong: (payload: {
+    prompt: string;
+    difficulty?: DifficultyLevel;
+    noteCount?: number;
+    focusProblemNotes?: boolean;
+  }) =>
+    requestJson<Lesson>('/api/ai/generate-song', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

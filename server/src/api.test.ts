@@ -117,6 +117,25 @@ describe('GuitarLearn API & Auth', () => {
     assert.equal(updated.json().defaultBpm, 90);
     assert.equal(updated.json().inputChannel, 'right');
 
+    // AI config persists and masks API key
+    const savedAi = await app.inject({
+      method: 'PUT',
+      url: '/api/ai/config',
+      headers: { cookie: sessionCookie },
+      payload: {
+        enabled: true,
+        provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        apiKey: 'sk-1234567890abcdef',
+      },
+    });
+    assert.equal(savedAi.statusCode, 200);
+    assert.equal(savedAi.json().enabled, true);
+    assert.equal(savedAi.json().hasApiKey, true);
+    assert.equal(savedAi.json().apiKeyPreview, 'sk-1••••cdef');
+    assert.equal('apiKey' in savedAi.json(), false);
+
     await app.close();
   });
 

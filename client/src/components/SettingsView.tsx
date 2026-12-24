@@ -1,8 +1,60 @@
-import React, { useState } from 'react';
-import { ShieldCheck, Download, Smartphone, ExternalLink, KeyRound, LogOut } from 'lucide-react';
-import type { GuitarType, ServerInfo, UserSettings } from '../../../shared/types';
+import React, { useEffect, useState } from 'react';
+import {
+  ShieldCheck,
+  Download,
+  Smartphone,
+  ExternalLink,
+  KeyRound,
+  LogOut,
+  Sparkles,
+  CheckCircle2,
+  PlugZap,
+} from 'lucide-react';
+import type {
+  AiConfigPublic,
+  AiProviderPreset,
+  GuitarType,
+  ServerInfo,
+  UserSettings,
+} from '../../../shared/types';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { api } from '../api/client';
+
+const AI_PRESETS: Record<
+  AiProviderPreset,
+  { label: string; baseUrl: string; model: string; needsKey: boolean }
+> = {
+  deepseek: {
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    needsKey: true,
+  },
+  ollama_cloud: {
+    label: 'Ollama Cloud',
+    baseUrl: 'https://ollama.com/v1',
+    model: 'gpt-oss:120b',
+    needsKey: true,
+  },
+  ollama_local: {
+    label: 'Ollama (локально)',
+    baseUrl: 'http://192.168.0.205:11434/v1',
+    model: 'qwen2.5:7b',
+    needsKey: false,
+  },
+  openai: {
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    needsKey: true,
+  },
+  custom: {
+    label: 'Другой (OpenAI API)',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: 'deepseek/deepseek-chat',
+    needsKey: true,
+  },
+};
 
 interface SettingsViewProps {
   settings: UserSettings;
@@ -27,6 +79,92 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passMsg, setPassMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [changingPass, setChangingPass] = useState(false);
+
+  // AI / LLM config state
+  const [aiCfg, setAiCfg] = useState<AiConfigPublic | null>(null);
+  const [aiApiKeyInput, setAiApiKeyInput] = useState('');
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiMsg, setAiMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    api
+      .getAiConfig()
+      .then((c) => setAiCfg(c))
+      .catch(() => {});
+  }, []);
+
+  const handleSelectAiPreset = (provider: AiProviderPreset) => {
+    const p = AI_PRESETS[provider];
+    setAiCfg((prev) => ({
+      enabled: prev?.enabled ?? true,
+      provider,
+      baseUrl: p.baseUrl,
+      model: p.model,
+      hasApiKey: prev?.hasApiKey ?? false,
+      apiKeyPreview: prev?.apiKeyPreview ?? '',
+      temperature: prev?.temperature ?? 0.5,
+    }));
+  };
+
+  const handleSaveAiConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!aiCfg) return;
+    setAiSaving(true);
+    setAiMsg(null);
+    try {
+      const saved = await api.saveAiConfig({
+        enabled: aiCfg.enabled,
+        provider: aiCfg.provider,
+        baseUrl: aiCfg.baseUrl,
+        model: aiCfg.model,
+        temperature: aiCfg.temperature,
+        ...(aiApiKeyInput.trim() ? { apiKey: aiApiKeyInput.trim() } : {}),
+      });
+      setAiCfg(saved);
+      setAiApiKeyInput('');
+      setAiMsg({ type: 'ok', text: 'Настройки ИИ-наставника сохранены на сервере.' });
+    } catch (err) {
+      setAiMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Ошибка сохранения',
+      });
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const handleTestAi = async () => {
+    setAiTesting(true);
+    setAiMsg(null);
+    try {
+      // Save unsaved edits first so test uses current inputs
+      if (aiCfg) {
+        const saved = await api.saveAiConfig({
+          enabled: aiCfg.enabled,
+          provider: aiCfg.provider,
+          baseUrl: aiCfg.baseUrl,
+          model: aiCfg.model,
+          temperature: aiCfg.temperature,
+          ...(aiApiKeyInput.trim() ? { apiKey: aiApiKeyInput.trim() } : {}),
+        });
+        setAiCfg(saved);
+        setAiApiKeyInput('');
+      }
+      const res = await api.testAiConnection();
+      setAiMsg({
+        type: 'ok',
+        text: `Подключено (${res.latencyMs} мс, ${res.model}): «${res.reply}»`,
+      });
+    } catch (err) {
+      setAiMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Не удалось подключиться к LLM',
+      });
+    } finally {
+      setAiTesting(false);
+    }
+  };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -380,6 +518,154 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             Если забыли пароль: запустите контейнер с <code>RESET_AUTH=true</code>, чтобы сбросить пароль и задать новый при входе.
           </p>
         </div>
+      </div>
+
+      {/* Full-width AI / LLM Coach Configuration Card */}
+      <div className="lg:col-span-12 rounded-2xl border border-purple-500/30 bg-gradient-to-br from-slate-900/90 via-slate-900/80 to-purple-950/30 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-500/20 text-purple-300">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white">
+                ИИ-наставник и генератор песен (Ollama / DeepSeek / OpenAI API)
+              </h3>
+              <p className="text-xs text-slate-400">
+                Подключите любую OpenAI-совместимую модель для глубокого разбора вашей статистики, персональных советов и генерации новых песен.
+              </p>
+            </div>
+          </div>
+
+          {aiCfg && (
+            <label className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer">
+              <input
+                type="checkbox"
+                checked={aiCfg.enabled}
+                onChange={(e) =>
+                  setAiCfg((prev) =>
+                    prev ? { ...prev, enabled: e.target.checked } : prev
+                  )
+                }
+                className="h-4 w-4 accent-purple-500"
+              />
+              {aiCfg.enabled ? 'ИИ-наставник включён' : 'Включить ИИ-наставника'}
+            </label>
+          )}
+        </div>
+
+        {aiCfg && (
+          <form onSubmit={handleSaveAiConfig} className="space-y-4">
+            {/* Provider Quick Presets */}
+            <div className="flex flex-wrap gap-2">
+              {(Object.keys(AI_PRESETS) as AiProviderPreset[]).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectAiPreset(key)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    aiCfg.provider === key
+                      ? 'border-purple-400 bg-purple-500/20 text-purple-200'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {AI_PRESETS[key].label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-300">
+                  Base URL (OpenAI-совместимый)
+                </label>
+                <input
+                  type="text"
+                  value={aiCfg.baseUrl}
+                  onChange={(e) =>
+                    setAiCfg((prev) =>
+                      prev ? { ...prev, baseUrl: e.target.value } : prev
+                    )
+                  }
+                  placeholder="https://api.deepseek.com/v1"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-purple-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-300">Модель</label>
+                <input
+                  type="text"
+                  value={aiCfg.model}
+                  onChange={(e) =>
+                    setAiCfg((prev) =>
+                      prev ? { ...prev, model: e.target.value } : prev
+                    )
+                  }
+                  placeholder="deepseek-chat / qwen2.5:7b / gpt-4o-mini"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-purple-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-300">
+                  API-ключ{' '}
+                  {aiCfg.hasApiKey && (
+                    <span className="text-emerald-400 font-normal">
+                      (сохранён: {aiCfg.apiKeyPreview})
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="password"
+                  value={aiApiKeyInput}
+                  onChange={(e) => setAiApiKeyInput(e.target.value)}
+                  placeholder={
+                    aiCfg.hasApiKey
+                      ? 'Оставьте пустым, чтобы не менять ключ'
+                      : 'sk-... (для локальной Ollama можно пустым)'
+                  }
+                  autoComplete="off"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {aiMsg && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2 ${
+                  aiMsg.type === 'ok'
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                    : 'border-rose-500/35 bg-rose-500/10 text-rose-200'
+                }`}
+              >
+                {aiMsg.type === 'ok' && (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                )}
+                <span>{aiMsg.text}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                disabled={aiSaving}
+                className="rounded-xl bg-purple-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-purple-400 cursor-pointer"
+              >
+                {aiSaving ? 'Сохранение...' : 'Сохранить настройки ИИ'}
+              </button>
+              <button
+                type="button"
+                onClick={handleTestAi}
+                disabled={aiTesting}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-purple-400/40 bg-purple-500/15 px-4 py-2 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 cursor-pointer"
+              >
+                <PlugZap className="w-3.5 h-3.5" />
+                {aiTesting ? 'Проверяю связь...' : 'Проверить подключение'}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );

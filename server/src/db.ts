@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_SETTINGS,
+  type AiProviderPreset,
   type CreateSessionPayload,
   type Lesson,
   type NoteAttemptStat,
@@ -10,6 +11,24 @@ import {
   type RecordingItem,
   type UserSettings,
 } from '../../shared/types.js';
+
+export interface StoredAiConfig {
+  enabled: boolean;
+  provider: AiProviderPreset;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  temperature: number;
+}
+
+export const DEFAULT_AI_CONFIG: StoredAiConfig = {
+  enabled: false,
+  provider: 'deepseek',
+  baseUrl: 'https://api.deepseek.com/v1',
+  model: 'deepseek-chat',
+  apiKey: '',
+  temperature: 0.5,
+};
 
 export class GuitarDb {
   private db: DatabaseSync;
@@ -512,6 +531,38 @@ export class GuitarDb {
 
   deleteAllAuthSessions(): void {
     this.db.prepare('DELETE FROM auth_sessions').run();
+  }
+
+  // ---- AI / LLM Configuration ----
+  getAiConfig(): StoredAiConfig {
+    const row = this.db
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('ai_config') as { value: string } | undefined;
+    if (!row) return { ...DEFAULT_AI_CONFIG };
+    try {
+      const parsed = JSON.parse(row.value) as Partial<StoredAiConfig>;
+      return { ...DEFAULT_AI_CONFIG, ...parsed };
+    } catch {
+      return { ...DEFAULT_AI_CONFIG };
+    }
+  }
+
+  saveAiConfig(patch: Partial<StoredAiConfig>): StoredAiConfig {
+    const current = this.getAiConfig();
+    const merged: StoredAiConfig = {
+      ...current,
+      ...patch,
+      apiKey: patch.apiKey !== undefined ? patch.apiKey : current.apiKey,
+    };
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .run('ai_config', JSON.stringify(merged), now);
+    return merged;
   }
 }
 

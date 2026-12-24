@@ -14,8 +14,11 @@ import {
   VolumeX,
   Megaphone,
   ArrowRight,
+  Sparkles,
+  Loader2,
 } from 'lucide-react';
 import type {
+  AiAnalysisResponse,
   Lesson,
   LessonCategory,
   NoteAttemptStat,
@@ -164,6 +167,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [metronomeBeat, setMetronomeBeat] = useState(0);
   const [showMentorPlan, setShowMentorPlan] = useState(true);
   const [voiceGuideEnabled, setVoiceGuideEnabled] = useState(false);
+  const [sessionAiReport, setSessionAiReport] = useState<AiAnalysisResponse | null>(null);
+  const [sessionAiLoading, setSessionAiLoading] = useState(false);
+  const [sessionAiError, setSessionAiError] = useState<string | null>(null);
 
   const holdStartRef = useRef<number | null>(null);
   const cooldownUntilRef = useRef<number>(0);
@@ -185,6 +191,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       setStepIndex(0);
       setHoldProgress(0);
       setFinishedSummary(null);
+      setSessionAiReport(null);
+      setSessionAiError(null);
     }
   }, [lesson?.id]);
 
@@ -538,6 +546,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     setStepIndex(loopEnabled ? loopStart : 0);
     setHoldProgress(0);
     setFinishedSummary(null);
+    setSessionAiReport(null);
+    setSessionAiError(null);
     setActive(true);
 
     if (recordTakeEnabled && connected && !isRecording) {
@@ -1182,6 +1192,72 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   </ul>
                 </div>
               )}
+
+              {/* Post-session LLM Mentor Review */}
+              <div className="pt-2 border-t border-emerald-500/20 space-y-3">
+                <button
+                  onClick={async () => {
+                    setSessionAiLoading(true);
+                    setSessionAiError(null);
+                    try {
+                      const rep = await api.analyzeWithAi({
+                        scope: 'session',
+                        session: {
+                          lessonTitle: lesson.title,
+                          bpm: effectiveBpm,
+                          accuracy: finishedSummary.accuracy,
+                          avgClarity: finishedSummary.avgClarity,
+                          avgCentsOff: finishedSummary.avgCentsOff,
+                          durationSec: finishedSummary.durationSec,
+                          problemNotes: finishedSummary.problemNotes,
+                        },
+                      });
+                      setSessionAiReport(rep);
+                    } catch (err) {
+                      setSessionAiError(
+                        err instanceof Error ? err.message : 'Ошибка запроса к ИИ'
+                      );
+                    } finally {
+                      setSessionAiLoading(false);
+                    }
+                  }}
+                  disabled={sessionAiLoading}
+                  className="inline-flex items-center gap-2 rounded-xl border border-purple-400/40 bg-purple-500/20 px-4 py-2 text-xs font-bold text-purple-200 hover:bg-purple-500/30 cursor-pointer disabled:opacity-60"
+                >
+                  {sessionAiLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  {sessionAiLoading
+                    ? 'ИИ разбирает ваш подход...'
+                    : 'Разобрать этот подход с ИИ-наставником'}
+                </button>
+
+                {sessionAiError && (
+                  <p className="text-xs text-rose-300">{sessionAiError}</p>
+                )}
+
+                {sessionAiReport && (
+                  <div className="rounded-2xl border border-purple-500/30 bg-slate-950/80 p-3.5 text-xs space-y-2">
+                    <p className="text-slate-100 leading-relaxed">
+                      {sessionAiReport.summary}
+                    </p>
+                    {sessionAiReport.focusAreas.length > 0 && (
+                      <div className="text-amber-200">
+                        <strong>На что обратить внимание:</strong>{' '}
+                        {sessionAiReport.focusAreas.join(' • ')}
+                      </div>
+                    )}
+                    {sessionAiReport.nextSteps.length > 0 && (
+                      <div className="text-sky-200">
+                        <strong>Следующий шаг:</strong>{' '}
+                        {sessionAiReport.nextSteps.join(' • ')}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
