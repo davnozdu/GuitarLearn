@@ -26,6 +26,7 @@ import { api } from './api/client';
 import { useAudioEngine } from './audio/useAudioEngine';
 import { INSTRUMENT_PRESETS } from './audio/instrumentPresets';
 import { BUILTIN_LESSONS } from './data/curriculum';
+import { STARTER_SONGBOOK } from './data/songbook';
 import { AudioBar } from './components/AudioBar';
 import { TunerView } from './components/TunerView';
 import { MetronomeView } from './components/MetronomeView';
@@ -193,7 +194,7 @@ export function App() {
   }, [audio]);
 
   const allLessons = useMemo(
-    () => [...BUILTIN_LESSONS, ...customSongs],
+    () => [...BUILTIN_LESSONS, ...STARTER_SONGBOOK, ...customSongs],
     [customSongs]
   );
 
@@ -370,7 +371,9 @@ export function App() {
 
         {activeTab === 'songs' && (
           <SongsView
+            starterSongs={STARTER_SONGBOOK}
             customSongs={customSongs}
+            completedLessonIds={stats?.completedLessonIds ?? []}
             settings={settings}
             onSongsChanged={() => void refreshData()}
             onPracticeLesson={handleOpenCustomLesson}

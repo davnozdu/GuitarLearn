@@ -105,6 +105,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   onBeforeStart,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<LessonCategory | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedLessonId, setSelectedLessonId] = useState<string>(
     initialLessonId || lessons[0]?.id || ''
   );
@@ -123,17 +124,21 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const preset = INSTRUMENT_PRESETS[settings.guitarType];
 
   const filteredLessons = useMemo(() => {
-    const list =
-      categoryFilter === 'all'
-        ? lessons
-        : lessons.filter((l) => l.category === categoryFilter);
-    // Surface lessons tailored to the currently selected guitar type first
+    const q = searchQuery.trim().toLowerCase();
+    const list = lessons.filter((l) => {
+      if (categoryFilter !== 'all' && l.category !== categoryFilter) return false;
+      if (!q) return true;
+      return (
+        l.title.toLowerCase().includes(q) ||
+        l.subtitle.toLowerCase().includes(q)
+      );
+    });
     return [...list].sort((a, b) => {
       const aMatch = a.recommendedFor?.includes(settings.guitarType) ? 1 : 0;
       const bMatch = b.recommendedFor?.includes(settings.guitarType) ? 1 : 0;
       return bMatch - aMatch;
     });
-  }, [lessons, categoryFilter, settings.guitarType]);
+  }, [lessons, categoryFilter, searchQuery, settings.guitarType]);
 
   const [mode, setMode] = useState<'wait' | 'metronome'>('wait');
   const [bpm, setBpm] = useState<number>(lesson?.bpm ?? settings.defaultBpm);
@@ -650,6 +655,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left sidebar: Lesson picker */}
         <aside className="lg:col-span-4 xl:col-span-3 space-y-3">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Поиск урока или песни..."
+            className="w-full rounded-xl border border-slate-800 bg-slate-950/90 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+          />
           <div className="flex flex-wrap gap-1.5">
             {(Object.keys(CATEGORY_LABELS) as (LessonCategory | 'all')[]).map((cat) => (
               <button

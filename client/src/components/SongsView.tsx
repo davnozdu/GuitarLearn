@@ -9,6 +9,8 @@ import {
   FileMusic,
   CheckCircle2,
   X,
+  Search,
+  BookOpenCheck,
 } from 'lucide-react';
 import type {
   GuitarProParseResult,
@@ -24,18 +26,24 @@ import { Fretboard } from './Fretboard';
 import { api } from '../api/client';
 
 interface SongsViewProps {
+  starterSongs: Lesson[];
   customSongs: Lesson[];
+  completedLessonIds: string[];
   settings: UserSettings;
   onSongsChanged: () => void;
   onPracticeLesson: (lessonId: string) => void;
 }
 
 export const SongsView: React.FC<SongsViewProps> = ({
+  starterSongs,
   customSongs,
+  completedLessonIds,
   settings,
   onSongsChanged,
   onPracticeLesson,
 }) => {
+  const [songQuery, setSongQuery] = useState('');
+  const [songDiffFilter, setSongDiffFilter] = useState<'all' | 'beginner' | 'easy'>('all');
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
   const [bpm, setBpm] = useState(76);
@@ -184,8 +192,121 @@ export const SongsView: React.FC<SongsViewProps> = ({
     onSongsChanged();
   };
 
+  const filteredStarterSongs = starterSongs.filter((s) => {
+    if (songDiffFilter !== 'all' && s.difficulty !== songDiffFilter) return false;
+    if (!songQuery.trim()) return true;
+    const q = songQuery.trim().toLowerCase();
+    return (
+      s.title.toLowerCase().includes(q) ||
+      s.subtitle.toLowerCase().includes(q) ||
+      s.description.toLowerCase().includes(q)
+    );
+  });
+
   return (
     <div className="space-y-6">
+      {/* Built-in Curated Starter Songbook (15 ready-to-play songs!) */}
+      <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/75 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 shrink-0">
+              <BookOpenCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                Встроенный сборник песен ({starterSongs.length})
+              </h2>
+              <p className="text-xs text-slate-400">
+                Готовые популярные и классические мелодии уже внутри образа — работают на классике, акустике, гиталеле и электрогитаре!
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={songQuery}
+                onChange={(e) => setSongQuery(e.target.value)}
+                placeholder="Поиск песни..."
+                className="rounded-xl border border-slate-700 bg-slate-950 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none w-44"
+              />
+            </div>
+            <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs">
+              {(
+                [
+                  ['all', 'Все'],
+                  ['beginner', 'С нуля'],
+                  ['easy', 'Лёгкие'],
+                ] as ['all' | 'beginner' | 'easy', string][]
+              ).map(([d, label]) => (
+                <button
+                  key={d}
+                  onClick={() => setSongDiffFilter(d)}
+                  className={`rounded-lg px-2.5 py-1 font-semibold cursor-pointer ${
+                    songDiffFilter === d
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {filteredStarterSongs.map((song) => {
+            const isDone = completedLessonIds.includes(song.id);
+            return (
+              <div
+                key={song.id}
+                className="rounded-2xl border border-slate-800 bg-slate-950/75 p-4 flex flex-col justify-between gap-3 hover:border-emerald-500/40 transition"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="font-bold text-sm text-white leading-snug">
+                      {song.title}
+                    </div>
+                    {isDone && (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-400 mt-1 line-clamp-2">
+                    {song.subtitle}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-semibold ${
+                        song.difficulty === 'beginner'
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-sky-500/15 text-sky-300'
+                      }`}
+                    >
+                      {song.difficulty === 'beginner' ? 'С нуля' : 'Лёгкая'}
+                    </span>
+                    <span>{song.steps.length} нот</span>
+                    <span>• {song.bpm} BPM</span>
+                  </div>
+                  <button
+                    onClick={() => onPracticeLesson(song.id)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer shrink-0"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    Учить
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Guitar Pro Import Banner */}
       <div className="rounded-2xl border border-sky-500/30 bg-gradient-to-r from-sky-950/60 via-slate-900/80 to-emerald-950/40 p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
