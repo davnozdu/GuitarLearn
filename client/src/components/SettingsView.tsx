@@ -1,0 +1,234 @@
+import React from 'react';
+import { ShieldCheck, Download, Smartphone, ExternalLink } from 'lucide-react';
+import type { GuitarType, ServerInfo, UserSettings } from '../../../shared/types';
+
+interface SettingsViewProps {
+  settings: UserSettings;
+  serverInfo: ServerInfo | null;
+  onUpdateSettings: (patch: Partial<UserSettings>) => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  settings,
+  serverInfo,
+  onUpdateSettings,
+}) => {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      {/* Main trainer & audio settings */}
+      <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-5">
+        <div>
+          <h2 className="text-xl font-bold text-white">Настройки тренажёра</h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Сохраняются на сервере и автоматически синхронизируются между ПК, планшетом и телефоном.
+          </p>
+        </div>
+
+        {/* Guitar type */}
+        <div className="space-y-2">
+          <label className="text-xs font-semibold text-slate-300">Тип гитары</label>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                ['acoustic', 'Акустическая'],
+                ['classical', 'Классическая'],
+                ['electric', 'Электрогитара'],
+              ] as [GuitarType, string][]
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                onClick={() => onUpdateSettings({ guitarType: val })}
+                className={`rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                  settings.guitarType === val
+                    ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Toggles */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3 cursor-pointer">
+            <div>
+              <div className="text-sm font-medium text-white">Режим для левши</div>
+              <div className="text-xs text-slate-400">Зеркальный гриф справа налево</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.leftHanded}
+              onChange={(e) => onUpdateSettings({ leftHanded: e.target.checked })}
+              className="h-4 w-4 accent-emerald-500"
+            />
+          </label>
+
+          <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3 cursor-pointer">
+            <div>
+              <div className="text-sm font-medium text-white">Подписи нот на грифе</div>
+              <div className="text-xs text-slate-400">Показывать E2, A2, C4 над точкой</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.showNoteNames}
+              onChange={(e) => onUpdateSettings({ showNoteNames: e.target.checked })}
+              className="h-4 w-4 accent-emerald-500"
+            />
+          </label>
+        </div>
+
+        {/* DSP Sliders */}
+        <div className="space-y-4 pt-2 border-t border-slate-800">
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-slate-300 font-medium">
+                Порог тишины (Noise Gate)
+              </span>
+              <span className="font-mono text-emerald-400">
+                {Math.round(settings.noiseGate * 1000)}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.004}
+              max={0.08}
+              step={0.002}
+              value={settings.noiseGate}
+              onChange={(e) => onUpdateSettings({ noiseGate: Number(e.target.value) })}
+              className="w-full accent-emerald-400"
+            />
+            <p className="text-[11px] text-slate-500">
+              Увеличьте, если микрофон ловит шум комнаты; уменьшите, если тихо слышно гитару.
+            </p>
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-slate-300 font-medium">
+                Допуск точности по строю (центы)
+              </span>
+              <span className="font-mono text-emerald-400">±{settings.toleranceCents}c</span>
+            </div>
+            <input
+              type="range"
+              min={15}
+              max={50}
+              step={1}
+              value={settings.toleranceCents}
+              onChange={(e) =>
+                onUpdateSettings({ toleranceCents: Number(e.target.value) })
+              }
+              className="w-full accent-emerald-400"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-slate-300 font-medium">
+                Требование к чистоте сигнала (защита от дребезга)
+              </span>
+              <span className="font-mono text-emerald-400">
+                {Math.round(settings.minClarity * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.7}
+              max={0.95}
+              step={0.01}
+              value={settings.minClarity}
+              onChange={(e) => onUpdateSettings({ minClarity: Number(e.target.value) })}
+              className="w-full accent-emerald-400"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-slate-300 font-medium">
+                Время удержания ноты для зачёта
+              </span>
+              <span className="font-mono text-emerald-400">{settings.holdDurationMs} мс</span>
+            </div>
+            <input
+              type="range"
+              min={60}
+              max={240}
+              step={10}
+              value={settings.holdDurationMs}
+              onChange={(e) =>
+                onUpdateSettings({ holdDurationMs: Number(e.target.value) })
+              }
+              className="w-full accent-emerald-400"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* LAN HTTPS & Mobile Certificate Card */}
+      <div className="lg:col-span-5 rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-4">
+        <div className="flex items-center gap-2">
+          <Smartphone className="w-5 h-5 text-sky-400" />
+          <h3 className="text-lg font-bold text-white">Телефон и локальная сеть (HTTPS)</h3>
+        </div>
+
+        <p className="text-xs text-slate-300 leading-relaxed">
+          Для работы микрофона и USB-гитары на iPhone, iPad и Android по домашнему Wi-Fi требуется доверенный HTTPS-сертификат. Контейнер генерирует его автоматически.
+        </p>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5 text-xs space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400">Статус HTTPS:</span>
+            <span
+              className={`inline-flex items-center gap-1 font-semibold ${
+                serverInfo?.tlsEnabled ? 'text-emerald-400' : 'text-amber-300'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {serverInfo?.tlsEnabled ? 'Авто-TLS активен' : 'Внешний прокси / HTTP'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-slate-400">Адрес HTTPS:</span>
+            <code className="text-sky-300">{serverInfo?.httpsUrl ?? '—'}</code>
+          </div>
+        </div>
+
+        {serverInfo?.qrDataUrl && (
+          <div className="flex flex-col items-center rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+            <img
+              src={serverInfo.qrDataUrl}
+              alt="QR код для телефона"
+              className="w-40 h-40 rounded-xl bg-white p-1.5"
+            />
+            <span className="mt-2 text-[11px] text-slate-400">
+              Отсканируйте камерой телефона
+            </span>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2">
+          {serverInfo?.caCertAvailable && (
+            <a
+              href={serverInfo.caCertUrl}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+            >
+              <Download className="w-4 h-4" />
+              Скачать локальный CA-сертификат (.crt)
+            </a>
+          )}
+          <a
+            href="/setup-mobile"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+          >
+            <ExternalLink className="w-4 h-4 text-sky-400" />
+            Открыть пошаговую инструкцию iOS / Android
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+};

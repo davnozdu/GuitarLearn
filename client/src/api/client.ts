@@ -1,0 +1,84 @@
+import type {
+  CreateSessionPayload,
+  Lesson,
+  PracticeSession,
+  ProgressStats,
+  RecordingItem,
+  ServerInfo,
+  UserSettings,
+} from '../../../shared/types';
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      ...(init?.body && !(init.body instanceof FormData)
+        ? { 'Content-Type': 'application/json' }
+        : {}),
+      ...(init?.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => res.statusText);
+    throw new Error(`HTTP ${res.status}: ${text}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getServerInfo: () => requestJson<ServerInfo>('/api/server-info'),
+  getSettings: () => requestJson<UserSettings>('/api/settings'),
+  saveSettings: (patch: Partial<UserSettings>) =>
+    requestJson<UserSettings>('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  createSession: (payload: CreateSessionPayload) =>
+    requestJson<PracticeSession>('/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getStats: () => requestJson<ProgressStats>('/api/stats'),
+  listRecordings: () => requestJson<RecordingItem[]>('/api/recordings'),
+  uploadRecording: async (params: {
+    blob: Blob;
+    lessonId: string;
+    lessonTitle: string;
+    durationSec: number;
+    bpm: number;
+    accuracy?: number | null;
+    avgClarity?: number | null;
+    notes?: string;
+  }): Promise<RecordingItem> => {
+    const form = new FormData();
+    const ext = params.blob.type.includes('mp4') ? 'm4a' : 'webm';
+    form.append('file', params.blob, `take.${ext}`);
+    form.append('lessonId', params.lessonId);
+    form.append('lessonTitle', params.lessonTitle);
+    form.append('durationSec', String(params.durationSec));
+    form.append('bpm', String(params.bpm));
+    if (params.accuracy !== undefined && params.accuracy !== null) {
+      form.append('accuracy', String(params.accuracy));
+    }
+    if (params.avgClarity !== undefined && params.avgClarity !== null) {
+      form.append('avgClarity', String(params.avgClarity));
+    }
+    if (params.notes) {
+      form.append('notes', params.notes);
+    }
+    return requestJson<RecordingItem>('/api/recordings', {
+      method: 'POST',
+      body: form,
+    });
+  },
+  deleteRecording: (id: string) =>
+    requestJson<{ ok: boolean }>(`/api/recordings/${id}`, { method: 'DELETE' }),
+  listCustomSongs: () => requestJson<Lesson[]>('/api/songs'),
+  createCustomSong: (song: Omit<Lesson, 'id' | 'isCustom' | 'createdAt'>) =>
+    requestJson<Lesson>('/api/songs', {
+      method: 'POST',
+      body: JSON.stringify(song),
+    }),
+  deleteCustomSong: (id: string) =>
+    requestJson<{ ok: boolean }>(`/api/songs/${id}`, { method: 'DELETE' }),
+};

@@ -1,0 +1,28 @@
+services:
+  guitarlearn:
+    build: .
+    # To pull prebuilt multi-arch image from GitHub Container Registry instead of building locally:
+    # image: ghcr.io/davnozdu/guitarlearn:latest
+    container_name: guitarlearn
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+      - "${HTTPS_PORT:-8443}:8443"
+    environment:
+      - SERVER_HOST=${SERVER_HOST:-localhost}
+      - EXTRA_SANS=${EXTRA_SANS:-}
+      - ENABLE_TLS=${ENABLE_TLS:-true}
+      - HTTP_PORT=8080
+      - HTTPS_PORT=8443
+      - DATA_DIR=/data
+    volumes:
+      - ./data:/data
+
+  # Optional: instant zero-cert HTTPS tunnel via Cloudflare (run with: docker compose --profile tunnel up -d)
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://guitarlearn:8080
+    depends_on:
+      - guitarlearn

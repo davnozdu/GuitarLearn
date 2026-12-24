@@ -1,0 +1,140 @@
+export type GuitarType = 'acoustic' | 'classical' | 'electric';
+export type InputChannelMode = 'mix' | 'left' | 'right';
+export type LessonCategory = 'basics' | 'warmup' | 'melody' | 'scale' | 'chords' | 'custom';
+export type DifficultyLevel = 'beginner' | 'easy' | 'intermediate';
+
+export interface UserSettings {
+  guitarType: GuitarType;
+  leftHanded: boolean;
+  noiseGate: number;          // 0.005 - 0.15 RMS threshold
+  toleranceCents: number;     // 15 - 50 cents allowed deviation
+  minClarity: number;         // 0.70 - 0.96 minimum clarity to accept note
+  holdDurationMs: number;     // 60 - 250 ms hold duration in wait mode
+  inputChannel: InputChannelMode;
+  defaultBpm: number;         // 40 - 160
+  metronomeVolume: number;    // 0 - 1
+  referenceVolume: number;    // 0 - 1
+  showNoteNames: boolean;
+}
+
+export const DEFAULT_SETTINGS: UserSettings = {
+  guitarType: 'acoustic',
+  leftHanded: false,
+  noiseGate: 0.015,
+  toleranceCents: 35,
+  minClarity: 0.82,
+  holdDurationMs: 110,
+  inputChannel: 'mix',
+  defaultBpm: 72,
+  metronomeVolume: 0.5,
+  referenceVolume: 0.65,
+  showNoteNames: true,
+};
+
+export interface NoteStep {
+  /** Guitar string number: 6 (low E) down to 1 (high e) */
+  string: 1 | 2 | 3 | 4 | 5 | 6;
+  /** Fret number: 0 = open string, 1..15 */
+  fret: number;
+  /** Recommended left-hand finger: 0 = open, 1 = index, 2 = middle, 3 = ring, 4 = pinky */
+  finger: 0 | 1 | 2 | 3 | 4;
+  /** Optional label or chord hint */
+  label?: string;
+  /** Relative beat duration (default 1 = quarter note) */
+  beats?: number;
+}
+
+export interface Lesson {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: LessonCategory;
+  difficulty: DifficultyLevel;
+  bpm: number;
+  description: string;
+  tips: string[];
+  steps: NoteStep[];
+  isCustom?: boolean;
+  createdAt?: string;
+}
+
+export interface NoteAttemptStat {
+  string: number;
+  fret: number;
+  noteName: string;
+  hits: number;
+  misses: number;
+  avgCentsOff: number;
+  avgClarity: number;
+}
+
+export interface PracticeSession {
+  id: string;
+  lessonId: string;
+  lessonTitle: string;
+  category: LessonCategory;
+  mode: 'wait' | 'metronome' | 'freeplay';
+  bpm: number;
+  durationSec: number;
+  totalNotes: number;
+  cleanHits: number;
+  accuracy: number;           // 0 - 100
+  avgClarity: number;         // 0 - 1
+  avgCentsOff: number;        // absolute cents
+  problemNotes: NoteAttemptStat[];
+  createdAt: string;
+}
+
+export interface CreateSessionPayload {
+  lessonId: string;
+  lessonTitle: string;
+  category: LessonCategory;
+  mode: 'wait' | 'metronome' | 'freeplay';
+  bpm: number;
+  durationSec: number;
+  totalNotes: number;
+  cleanHits: number;
+  accuracy: number;
+  avgClarity: number;
+  avgCentsOff: number;
+  problemNotes: NoteAttemptStat[];
+}
+
+export interface RecordingItem {
+  id: string;
+  lessonId: string;
+  lessonTitle: string;
+  filename: string;
+  mimeType: string;
+  durationSec: number;
+  sizeBytes: number;
+  bpm: number;
+  accuracy: number | null;
+  avgClarity: number | null;
+  notes: string;
+  createdAt: string;
+  audioUrl: string;
+}
+
+export interface ProgressStats {
+  totalSessions: number;
+  totalPracticeMinutes: number;
+  streakDays: number;
+  averageAccuracy: number;
+  completedLessonIds: string[];
+  recentSessions: PracticeSession[];
+  topProblemNotes: NoteAttemptStat[];
+  dailyMinutes: { date: string; minutes: number; accuracy: number }[];
+}
+
+export interface ServerInfo {
+  version: string;
+  tlsEnabled: boolean;
+  httpPort: number;
+  httpsPort: number;
+  serverHost: string;
+  httpsUrl: string;
+  caCertAvailable: boolean;
+  caCertUrl: string;
+  qrDataUrl?: string;
+}

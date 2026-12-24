@@ -1,0 +1,431 @@
+import crypto from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  DEFAULT_SETTINGS,
+  type CreateSessionPayload,
+  type Lesson,
+  type NoteAttemptStat,
+  type PracticeSession,
+  type ProgressStats,
+  type RecordingItem,
+  type UserSettings,
+} from '../../shared/types.js';
+
+export class GuitarDb {
+  private db: DatabaseSync;
+
+  constructor(dbPath: string) {
+    this.db = new DatabaseSync(dbPath);
+    this.db.exec('PRAGMA journal_mode = WAL;');
+    this.db.exec('PRAGMA foreign_keys = ON;');
+    this.initSchema();
+  }
+
+  private initSchema(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS practice_sessions (
+        id TEXT PRIMARY KEY,
+        lesson_id TEXT NOT NULL,
+        lesson_title TEXT NOT NULL,
+        category TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        bpm INTEGER NOT NULL,
+        duration_sec REAL NOT NULL,
+        total_notes INTEGER NOT NULL,
+        clean_hits INTEGER NOT NULL,
+        accuracy REAL NOT NULL,
+        avg_clarity REAL NOT NULL,
+        avg_cents_off REAL NOT NULL,
+        problem_notes_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sessions_created_at
+        ON practice_sessions (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS recordings (
+        id TEXT PRIMARY KEY,
+        lesson_id TEXT NOT NULL,
+        lesson_title TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        duration_sec REAL NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        bpm INTEGER NOT NULL,
+        accuracy REAL,
+        avg_clarity REAL,
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_recordings_created_at
+        ON recordings (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS custom_songs (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        subtitle TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'custom',
+        difficulty TEXT NOT NULL DEFAULT 'beginner',
+        bpm INTEGER NOT NULL DEFAULT 72,
+        description TEXT NOT NULL DEFAULT '',
+        tips_json TEXT NOT NULL DEFAULT '[]',
+        steps_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+    `);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  // ---- Settings ----
+  getSettings(): UserSettings {
+    const row = this.db
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('user_settings') as { value: string } | undefined;
+
+    if (!row) {
+      return { ...DEFAULT_SETTINGS };
+    }
+
+    try {
+      const parsed = JSON.parse(row.value) as Partial<UserSettings>;
+      return { ...DEFAULT_SETTINGS, ...parsed };
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  saveSettings(patch: Partial<UserSettings>): UserSettings {
+    const merged: UserSettings = { ...this.getSettings(), ...patch };
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .run('user_settings', JSON.stringify(merged), now);
+    return merged;
+  }
+
+  // ---- Practice Sessions & Stats ----
+  createSession(payload: CreateSessionPayload): PracticeSession {
+    const id = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO practice_sessions (
+          id, lesson_id, lesson_title, category, mode, bpm,
+          duration_sec, total_notes, clean_hits, accuracy,
+          avg_clarity, avg_cents_off, problem_notes_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        payload.lessonId,
+        payload.lessonTitle,
+        payload.category,
+        payload.mode,
+        Math.round(payload.bpm),
+        Number(payload.durationSec) || 0,
+        Math.round(payload.totalNotes),
+        Math.round(payload.cleanHits),
+        Math.max(0, Math.min(100, Number(payload.accuracy) || 0)),
+        Math.max(0, Math.min(1, Number(payload.avgClarity) || 0)),
+        Math.max(0, Number(payload.avgCentsOff) || 0),
+        JSON.stringify(payload.problemNotes || []),
+        createdAt
+      );
+
+    return {
+      id,
+      ...payload,
+      createdAt,
+    };
+  }
+
+  listSessions(limit = 50): PracticeSession[] {
+    const rows = this.db
+      .prepare('SELECT * FROM practice_sessions ORDER BY created_at DESC LIMIT ?')
+      .all(limit) as Record<string, unknown>[];
+
+    return rows.map((row) => ({
+      id: String(row.id),
+      lessonId: String(row.lesson_id),
+      lessonTitle: String(row.lesson_title),
+      category: String(row.category) as PracticeSession['category'],
+      mode: String(row.mode) as PracticeSession['mode'],
+      bpm: Number(row.bpm),
+      durationSec: Number(row.duration_sec),
+      totalNotes: Number(row.total_notes),
+      cleanHits: Number(row.clean_hits),
+      accuracy: Number(row.accuracy),
+      avgClarity: Number(row.avg_clarity),
+      avgCentsOff: Number(row.avg_cents_off),
+      problemNotes: safeJsonParse<NoteAttemptStat[]>(String(row.problem_notes_json), []),
+      createdAt: String(row.created_at),
+    }));
+  }
+
+  getProgressStats(): ProgressStats {
+    const sessions = this.listSessions(200);
+    const totalSessions = sessions.length;
+    const totalPracticeMinutes = Math.round(
+      sessions.reduce((acc, s) => acc + s.durationSec, 0) / 60
+    );
+    const averageAccuracy =
+      totalSessions > 0
+        ? Math.round(sessions.reduce((acc, s) => acc + s.accuracy, 0) / totalSessions)
+        : 0;
+
+    const completedLessonIds = Array.from(
+      new Set(sessions.filter((s) => s.accuracy >= 70).map((s) => s.lessonId))
+    );
+
+    // Daily stats (last 14 days)
+    const dailyMap = new Map<string, { sec: number; accSum: number; count: number }>();
+    for (const s of sessions) {
+      const date = s.createdAt.slice(0, 10);
+      const entry = dailyMap.get(date) ?? { sec: 0, accSum: 0, count: 0 };
+      entry.sec += s.durationSec;
+      entry.accSum += s.accuracy;
+      entry.count += 1;
+      dailyMap.set(date, entry);
+    }
+
+    const dailyMinutes: { date: string; minutes: number; accuracy: number }[] = [];
+    const today = new Date();
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      const val = dailyMap.get(key);
+      dailyMinutes.push({
+        date: key,
+        minutes: val ? Math.max(1, Math.round(val.sec / 60)) : 0,
+        accuracy: val ? Math.round(val.accSum / val.count) : 0,
+      });
+    }
+
+    // Streak calculation (consecutive days ending today or yesterday)
+    let streakDays = 0;
+    const cursor = new Date();
+    const todayKey = cursor.toISOString().slice(0, 10);
+    if (!dailyMap.has(todayKey)) {
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    while (dailyMap.has(cursor.toISOString().slice(0, 10))) {
+      streakDays += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+
+    // Aggregate top problem notes
+    const problemMap = new Map<
+      string,
+      { string: number; fret: number; noteName: string; hits: number; misses: number; centsSum: number; claritySum: number; count: number }
+    >();
+    for (const s of sessions.slice(0, 30)) {
+      for (const pn of s.problemNotes) {
+        const key = `${pn.string}:${pn.fret}`;
+        const existing = problemMap.get(key) ?? {
+          string: pn.string,
+          fret: pn.fret,
+          noteName: pn.noteName,
+          hits: 0,
+          misses: 0,
+          centsSum: 0,
+          claritySum: 0,
+          count: 0,
+        };
+        existing.hits += pn.hits;
+        existing.misses += pn.misses;
+        existing.centsSum += pn.avgCentsOff;
+        existing.claritySum += pn.avgClarity;
+        existing.count += 1;
+        problemMap.set(key, existing);
+      }
+    }
+
+    const topProblemNotes: NoteAttemptStat[] = Array.from(problemMap.values())
+      .map((item) => ({
+        string: item.string,
+        fret: item.fret,
+        noteName: item.noteName,
+        hits: item.hits,
+        misses: item.misses,
+        avgCentsOff: Math.round(item.centsSum / item.count),
+        avgClarity: Number((item.claritySum / item.count).toFixed(2)),
+      }))
+      .sort((a, b) => b.misses - a.misses || b.avgCentsOff - a.avgCentsOff)
+      .slice(0, 6);
+
+    return {
+      totalSessions,
+      totalPracticeMinutes,
+      streakDays,
+      averageAccuracy,
+      completedLessonIds,
+      recentSessions: sessions.slice(0, 20),
+      topProblemNotes,
+      dailyMinutes,
+    };
+  }
+
+  // ---- Recordings ----
+  createRecording(rec: Omit<RecordingItem, 'audioUrl'>): RecordingItem {
+    this.db
+      .prepare(
+        `INSERT INTO recordings (
+          id, lesson_id, lesson_title, filename, mime_type,
+          duration_sec, size_bytes, bpm, accuracy, avg_clarity, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        rec.id,
+        rec.lessonId,
+        rec.lessonTitle,
+        rec.filename,
+        rec.mimeType,
+        rec.durationSec,
+        rec.sizeBytes,
+        rec.bpm,
+        rec.accuracy,
+        rec.avgClarity,
+        rec.notes,
+        rec.createdAt
+      );
+
+    return {
+      ...rec,
+      audioUrl: `/api/recordings/${rec.id}/audio`,
+    };
+  }
+
+  listRecordings(limit = 50): RecordingItem[] {
+    const rows = this.db
+      .prepare('SELECT * FROM recordings ORDER BY created_at DESC LIMIT ?')
+      .all(limit) as Record<string, unknown>[];
+
+    return rows.map((row) => ({
+      id: String(row.id),
+      lessonId: String(row.lesson_id),
+      lessonTitle: String(row.lesson_title),
+      filename: String(row.filename),
+      mimeType: String(row.mime_type),
+      durationSec: Number(row.duration_sec),
+      sizeBytes: Number(row.size_bytes),
+      bpm: Number(row.bpm),
+      accuracy: row.accuracy === null ? null : Number(row.accuracy),
+      avgClarity: row.avg_clarity === null ? null : Number(row.avg_clarity),
+      notes: String(row.notes ?? ''),
+      createdAt: String(row.created_at),
+      audioUrl: `/api/recordings/${String(row.id)}/audio`,
+    }));
+  }
+
+  getRecordingById(id: string): RecordingItem | null {
+    const row = this.db
+      .prepare('SELECT * FROM recordings WHERE id = ?')
+      .get(id) as Record<string, unknown> | undefined;
+
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      lessonId: String(row.lesson_id),
+      lessonTitle: String(row.lesson_title),
+      filename: String(row.filename),
+      mimeType: String(row.mime_type),
+      durationSec: Number(row.duration_sec),
+      sizeBytes: Number(row.size_bytes),
+      bpm: Number(row.bpm),
+      accuracy: row.accuracy === null ? null : Number(row.accuracy),
+      avgClarity: row.avg_clarity === null ? null : Number(row.avg_clarity),
+      notes: String(row.notes ?? ''),
+      createdAt: String(row.created_at),
+      audioUrl: `/api/recordings/${String(row.id)}/audio`,
+    };
+  }
+
+  deleteRecording(id: string): RecordingItem | null {
+    const existing = this.getRecordingById(id);
+    if (!existing) return null;
+    this.db.prepare('DELETE FROM recordings WHERE id = ?').run(id);
+    return existing;
+  }
+
+  // ---- Custom Songs / Exercises ----
+  listCustomSongs(): Lesson[] {
+    const rows = this.db
+      .prepare('SELECT * FROM custom_songs ORDER BY created_at DESC')
+      .all() as Record<string, unknown>[];
+
+    return rows.map((row) => ({
+      id: String(row.id),
+      title: String(row.title),
+      subtitle: String(row.subtitle),
+      category: (String(row.category) || 'custom') as Lesson['category'],
+      difficulty: (String(row.difficulty) || 'beginner') as Lesson['difficulty'],
+      bpm: Number(row.bpm),
+      description: String(row.description),
+      tips: safeJsonParse<string[]>(String(row.tips_json), []),
+      steps: safeJsonParse<Lesson['steps']>(String(row.steps_json), []),
+      isCustom: true,
+      createdAt: String(row.created_at),
+    }));
+  }
+
+  createCustomSong(song: Omit<Lesson, 'id' | 'isCustom' | 'createdAt'>): Lesson {
+    const id = `custom-${crypto.randomUUID().slice(0, 8)}`;
+    const createdAt = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO custom_songs (
+          id, title, subtitle, category, difficulty, bpm,
+          description, tips_json, steps_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        song.title.trim(),
+        song.subtitle.trim(),
+        song.category || 'custom',
+        song.difficulty || 'beginner',
+        Math.max(30, Math.min(220, Math.round(song.bpm || 72))),
+        song.description.trim(),
+        JSON.stringify(song.tips || []),
+        JSON.stringify(song.steps || []),
+        createdAt
+      );
+
+    return {
+      ...song,
+      id,
+      isCustom: true,
+      createdAt,
+    };
+  }
+
+  deleteCustomSong(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM custom_songs WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+}
+
+function safeJsonParse<T>(raw: string, fallback: T): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
