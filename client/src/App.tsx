@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
+  type GuitarType,
   type Lesson,
   type ProgressStats,
   type RecordingItem,
@@ -20,6 +21,7 @@ import {
 } from '../../shared/types';
 import { api } from './api/client';
 import { useAudioEngine } from './audio/useAudioEngine';
+import { INSTRUMENT_PRESETS } from './audio/instrumentPresets';
 import { BUILTIN_LESSONS } from './data/curriculum';
 import { AudioBar } from './components/AudioBar';
 import { TunerView } from './components/TunerView';
@@ -100,6 +102,16 @@ export function App() {
     }
   }, []);
 
+  const handleSelectGuitarType = useCallback(
+    async (guitarType: GuitarType) => {
+      const presetPatch = INSTRUMENT_PRESETS[guitarType].settingsPatch;
+      await handleUpdateSettings(presetPatch);
+    },
+    [handleUpdateSettings]
+  );
+
+  const activePreset = INSTRUMENT_PRESETS[settings.guitarType];
+
   const allLessons = useMemo(
     () => [...BUILTIN_LESSONS, ...customSongs],
     [customSongs]
@@ -165,6 +177,7 @@ export function App() {
           onConnect={() => void audio.start()}
           onDisconnect={audio.stop}
           onSelectDevice={(id) => void audio.switchDevice(id)}
+          onSelectGuitarType={(gt) => void handleSelectGuitarType(gt)}
           onUpdateSettings={handleUpdateSettings}
         />
 
@@ -213,6 +226,7 @@ export function App() {
             connected={audio.connected}
             onConnect={() => void audio.start()}
             referenceVolume={settings.referenceVolume}
+            synthTimbre={activePreset.synthTimbre}
           />
         )}
 
@@ -250,6 +264,7 @@ export function App() {
           <SettingsView
             settings={settings}
             serverInfo={serverInfo}
+            onSelectGuitarType={(gt) => void handleSelectGuitarType(gt)}
             onUpdateSettings={handleUpdateSettings}
           />
         )}

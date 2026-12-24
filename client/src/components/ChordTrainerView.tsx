@@ -24,6 +24,7 @@ import {
   pickBestPositionForMidi,
 } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
+import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { playFretNote, playMetronomeClick, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
 import { api } from '../api/client';
@@ -45,9 +46,38 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
   onConnect,
   onSessionSaved,
 }) => {
+  const preset = INSTRUMENT_PRESETS[settings.guitarType];
   const [mode, setMode] = useState<ChordMode>('strum');
-  const [selectedChordId, setSelectedChordId] = useState('Em');
-  const [progId, setProgId] = useState(CHORD_PROGRESSIONS[0].id);
+  const [chordFilter, setChordFilter] = useState<'all' | 'open' | 'power'>(
+    settings.guitarType === 'electric' ? 'power' : 'open'
+  );
+  const [selectedChordId, setSelectedChordId] = useState(
+    settings.guitarType === 'electric' ? 'E5' : 'Em'
+  );
+  const [progId, setProgId] = useState(
+    settings.guitarType === 'electric' ? 'prog-rock-power' : CHORD_PROGRESSIONS[0].id
+  );
+
+  // Automatically switch chord bank & progression when user switches between classical/acoustic and electric
+  useEffect(() => {
+    if (settings.guitarType === 'electric') {
+      setChordFilter('power');
+      setSelectedChordId('E5');
+      setProgId('prog-rock-power');
+    } else {
+      setChordFilter('open');
+      setSelectedChordId('Em');
+      setProgId('prog-em-am');
+    }
+  }, [settings.guitarType]);
+
+  const visibleChords = useMemo(
+    () =>
+      chordFilter === 'all'
+        ? CHORD_LIBRARY
+        : CHORD_LIBRARY.filter((c) => (c.chordType ?? 'open') === chordFilter),
+    [chordFilter]
+  );
   const [progIndex, setProgIndex] = useState(0);
   const [progRunning, setProgRunning] = useState(false);
   const [progBpm, setProgBpm] = useState(CHORD_PROGRESSIONS[0].bpm);
@@ -206,7 +236,12 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
   const strumReferenceChord = () => {
     playableSteps.forEach((st, idx) => {
       window.setTimeout(() => {
-        playFretNote(st.string, st.fret, settings.referenceVolume * 0.75);
+        playFretNote(
+          st.string,
+          st.fret,
+          settings.referenceVolume * 0.75,
+          preset.synthTimbre
+        );
       }, idx * 35);
     });
   };
@@ -283,23 +318,47 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
 
       {/* Chord Picker OR Progression Picker */}
       {mode !== 'progression' ? (
-        <div className="flex flex-wrap gap-2">
-          {CHORD_LIBRARY.map((ch) => (
-            <button
-              key={ch.id}
-              onClick={() => setSelectedChordId(ch.id)}
-              className={`rounded-xl border px-3.5 py-2 text-sm font-bold transition cursor-pointer ${
-                selectedChordId === ch.id
-                  ? 'border-emerald-400 bg-emerald-500/20 text-white shadow-md shadow-emerald-500/15'
-                  : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
-              }`}
-            >
-              {ch.name}
-              <span className="ml-1.5 text-[11px] font-normal text-slate-400">
-                {ch.ruName}
-              </span>
-            </button>
-          ))}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            {(
+              [
+                ['open', 'Открытые (Классика / Акустика)'],
+                ['power', 'Пауэр-аккорды (Электро / Рок)'],
+                ['all', 'Все аккорды'],
+              ] as ['open' | 'power' | 'all', string][]
+            ).map(([f, label]) => (
+              <button
+                key={f}
+                onClick={() => setChordFilter(f)}
+                className={`rounded-lg px-2.5 py-1 font-semibold transition cursor-pointer ${
+                  chordFilter === f
+                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                    : 'bg-slate-900/70 text-slate-400 border border-slate-800 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {visibleChords.map((ch) => (
+              <button
+                key={ch.id}
+                onClick={() => setSelectedChordId(ch.id)}
+                className={`rounded-xl border px-3.5 py-2 text-sm font-bold transition cursor-pointer ${
+                  selectedChordId === ch.id
+                    ? 'border-emerald-400 bg-emerald-500/20 text-white shadow-md shadow-emerald-500/15'
+                    : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                }`}
+              >
+                {ch.name}
+                <span className="ml-1.5 text-[11px] font-normal text-slate-400">
+                  {ch.ruName}
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       ) : (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4 space-y-3">
@@ -532,7 +591,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
 
       {/* Animated Fretboard showing chord fingering */}
       <Fretboard
-        fretCount={7}
+        fretCount={Math.max(8, ...playableSteps.map((s) => s.fret + 2))}
         targetStep={activeArpeggioStep}
         extraMarkers={mode !== 'arpeggio' ? playableSteps : playableSteps.filter((_, i) => i !== arpeggioStepIdx)}
         detectedPosition={detectedPos}
@@ -544,6 +603,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
         leftHanded={settings.leftHanded}
         showNoteNames={settings.showNoteNames}
         previewVolume={settings.referenceVolume}
+        synthTimbre={preset.synthTimbre}
       />
 
       {mode === 'arpeggio' && activeArpeggioStep && (

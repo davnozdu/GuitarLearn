@@ -38,11 +38,25 @@ export function useAudioEngine(settings: UserSettings) {
 
   useEffect(() => {
     engineRef.current?.updateConfig({
+      guitarType: settings.guitarType,
       noiseGate: settings.noiseGate,
       minClarity: settings.minClarity,
       inputChannel: settings.inputChannel,
+      inputGain: settings.inputGain,
+      monitorEnabled: settings.monitorEnabled,
+      ampTone: settings.ampTone,
+      monitorVolume: settings.monitorVolume,
     });
-  }, [settings.noiseGate, settings.minClarity, settings.inputChannel]);
+  }, [
+    settings.guitarType,
+    settings.noiseGate,
+    settings.minClarity,
+    settings.inputChannel,
+    settings.inputGain,
+    settings.monitorEnabled,
+    settings.ampTone,
+    settings.monitorVolume,
+  ]);
 
   useEffect(() => {
     return () => {

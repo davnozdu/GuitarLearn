@@ -1,18 +1,22 @@
 import React from 'react';
 import { ShieldCheck, Download, Smartphone, ExternalLink } from 'lucide-react';
 import type { GuitarType, ServerInfo, UserSettings } from '../../../shared/types';
+import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 
 interface SettingsViewProps {
   settings: UserSettings;
   serverInfo: ServerInfo | null;
+  onSelectGuitarType: (guitarType: GuitarType) => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   serverInfo,
+  onSelectGuitarType,
   onUpdateSettings,
 }) => {
+  const activePreset = INSTRUMENT_PRESETS[settings.guitarType];
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       {/* Main trainer & audio settings */}
@@ -24,30 +28,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         </div>
 
-        {/* Guitar type */}
+        {/* Guitar type with automatic DSP & curriculum preset */}
         <div className="space-y-2">
-          <label className="text-xs font-semibold text-slate-300">Тип гитары</label>
-          <div className="grid grid-cols-3 gap-2">
-            {(
-              [
-                ['acoustic', 'Акустическая'],
-                ['classical', 'Классическая'],
-                ['electric', 'Электрогитара'],
-              ] as [GuitarType, string][]
-            ).map(([val, label]) => (
+          <label className="text-xs font-semibold text-slate-300">
+            Тип гитары (автоматически подстраивает звук, гриф и уроки)
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(['classical', 'acoustic', 'electric'] as GuitarType[]).map((val) => (
               <button
                 key={val}
-                onClick={() => onUpdateSettings({ guitarType: val })}
-                className={`rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                onClick={() => onSelectGuitarType(val)}
+                className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition cursor-pointer ${
                   settings.guitarType === val
-                    ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                    ? val === 'electric'
+                      ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                      : 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
                     : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {label}
+                {INSTRUMENT_PRESETS[val].label}
               </button>
             ))}
           </div>
+          <p className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300">
+            {activePreset.description}
+          </p>
         </div>
 
         {/* Toggles */}
@@ -81,6 +86,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* DSP Sliders */}
         <div className="space-y-4 pt-2 border-t border-slate-800">
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-slate-300 font-medium">
+                Входное усиление сигнала (Input Gain)
+              </span>
+              <span className="font-mono text-emerald-400">
+                {settings.inputGain.toFixed(1)}x
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.5}
+              max={4}
+              step={0.1}
+              value={settings.inputGain}
+              onChange={(e) => onUpdateSettings({ inputGain: Number(e.target.value) })}
+              className="w-full accent-emerald-400"
+            />
+            <p className="text-[11px] text-slate-500">
+              Помогает для тихих нейлоновых струн или пассивной электрогитары по USB-кабелю.
+            </p>
+          </div>
+
           <div>
             <div className="flex justify-between text-xs mb-1">
               <span className="text-slate-300 font-medium">

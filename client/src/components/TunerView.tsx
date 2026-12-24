@@ -7,12 +7,14 @@ import {
 } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { playGuitarNote } from '../audio/synth';
+import type { SynthTimbre } from '../audio/instrumentPresets';
 
 interface TunerViewProps {
   frame: PitchFrame;
   connected: boolean;
   onConnect: () => void;
   referenceVolume: number;
+  synthTimbre: SynthTimbre;
 }
 
 export const TunerView: React.FC<TunerViewProps> = ({
@@ -20,6 +22,7 @@ export const TunerView: React.FC<TunerViewProps> = ({
   connected,
   onConnect,
   referenceVolume,
+  synthTimbre,
 }) => {
   const [lockedString, setLockedString] = useState<number | null>(null);
 
@@ -203,7 +206,7 @@ export const TunerView: React.FC<TunerViewProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  playGuitarNote(s.frequency, referenceVolume);
+                  playGuitarNote(s.frequency, referenceVolume, 1.6, synthTimbre);
                 }}
                 className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
               >

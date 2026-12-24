@@ -1,7 +1,20 @@
 import React from 'react';
-import { Mic, MicOff, AlertTriangle, SlidersHorizontal } from 'lucide-react';
-import type { InputChannelMode, UserSettings } from '../../../shared/types';
+import {
+  Mic,
+  MicOff,
+  AlertTriangle,
+  SlidersHorizontal,
+  Headphones,
+  Flame,
+} from 'lucide-react';
+import type {
+  AmpTone,
+  GuitarType,
+  InputChannelMode,
+  UserSettings,
+} from '../../../shared/types';
 import type { AudioDeviceOption, PitchFrame } from '../audio/pitchEngine';
+import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 
 interface AudioBarProps {
   connected: boolean;
@@ -14,6 +27,7 @@ interface AudioBarProps {
   onConnect: () => void;
   onDisconnect: () => void;
   onSelectDevice: (deviceId: string) => void;
+  onSelectGuitarType: (guitarType: GuitarType) => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
 }
 
@@ -28,17 +42,17 @@ export const AudioBar: React.FC<AudioBarProps> = ({
   onConnect,
   onDisconnect,
   onSelectDevice,
+  onSelectGuitarType,
   onUpdateSettings,
 }) => {
-  // Visual level 0..100%
   const levelPct = Math.min(100, Math.round(frame.rms * 450));
   const gatePct = Math.min(100, Math.round(settings.noiseGate * 450));
 
   return (
-    <div className="rounded-2xl border border-slate-800/90 bg-slate-900/80 p-3 backdrop-blur-md">
+    <div className="rounded-2xl border border-slate-800/90 bg-slate-900/80 p-3 backdrop-blur-md space-y-2.5">
       <div className="flex flex-wrap items-center gap-3 justify-between">
-        {/* Connect / Disconnect button */}
-        <div className="flex items-center gap-3">
+        {/* Connect / Disconnect + Live note readout */}
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             onClick={connected ? onDisconnect : onConnect}
             disabled={connecting}
@@ -52,12 +66,38 @@ export const AudioBar: React.FC<AudioBarProps> = ({
             {connecting
               ? 'Подключение...'
               : connected
-                ? 'Микрофон активен'
-                : 'Включить микрофон / USB'}
+                ? settings.guitarType === 'electric'
+                  ? 'Гитара подключена'
+                  : 'Микрофон активен'
+                : settings.guitarType === 'electric'
+                  ? 'Подключить электрогитару'
+                  : 'Включить микрофон'}
           </button>
 
+          {/* 1-Click Guitar Mode Auto-Switcher */}
+          <div
+            className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs"
+            title="Автоматически переключает пресет микрофона/USB, число ладов, тембр и подсказки"
+          >
+            {(['classical', 'acoustic', 'electric'] as GuitarType[]).map((gt) => (
+              <button
+                key={gt}
+                onClick={() => onSelectGuitarType(gt)}
+                className={`rounded-lg px-2.5 py-1.5 font-semibold transition cursor-pointer ${
+                  settings.guitarType === gt
+                    ? gt === 'electric'
+                      ? 'bg-amber-500/25 text-amber-300'
+                      : 'bg-emerald-500/25 text-emerald-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {INSTRUMENT_PRESETS[gt].shortLabel}
+              </button>
+            ))}
+          </div>
+
           {/* Live detected note readout */}
-          <div className="flex items-center gap-2 rounded-xl bg-slate-950/80 border border-slate-800 px-3 py-1.5 min-w-[148px]">
+          <div className="flex items-center gap-2 rounded-xl bg-slate-950/80 border border-slate-800 px-3 py-1.5 min-w-[144px]">
             <span
               className={`h-2.5 w-2.5 rounded-full ${
                 !connected
@@ -98,11 +138,11 @@ export const AudioBar: React.FC<AudioBarProps> = ({
         </div>
 
         {/* VU meter + Device + Channel selector */}
-        <div className="flex flex-wrap items-center gap-3 flex-1 justify-end">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 justify-end">
           {/* VU Meter with noise-gate marker */}
-          <div className="flex items-center gap-2 min-w-[140px]">
+          <div className="flex items-center gap-2">
             <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <div className="relative h-2.5 w-28 sm:w-36 overflow-hidden rounded-full bg-slate-800">
+            <div className="relative h-2.5 w-24 sm:w-32 overflow-hidden rounded-full bg-slate-800">
               <div
                 className={`h-full transition-all duration-75 ${
                   frame.rms >= settings.noiseGate ? 'bg-emerald-400' : 'bg-slate-500'
@@ -117,12 +157,11 @@ export const AudioBar: React.FC<AudioBarProps> = ({
             </div>
           </div>
 
-          {/* Audio input selector */}
           {devices.length > 0 && (
             <select
               value={selectedDeviceId}
               onChange={(e) => onSelectDevice(e.target.value)}
-              className="max-w-[200px] truncate rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+              className="max-w-[185px] truncate rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
               aria-label="Выбор микрофона или USB-интерфейса"
             >
               <option value="">По умолчанию</option>
@@ -160,8 +199,76 @@ export const AudioBar: React.FC<AudioBarProps> = ({
         </div>
       </div>
 
+      {/* Electric Guitar Headphone Mini-Amp & Gain Strip (appears automatically in Electric mode!) */}
+      {settings.guitarType === 'electric' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={() =>
+                onUpdateSettings({ monitorEnabled: !settings.monitorEnabled })
+              }
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-bold transition cursor-pointer ${
+                settings.monitorEnabled
+                  ? 'bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20'
+                  : 'bg-slate-950 text-amber-200 border border-amber-500/30 hover:bg-slate-900'
+              }`}
+              title="Включайте только в наушниках при подключении кабелем, чтобы избежать обратной связи"
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              {settings.monitorEnabled
+                ? 'Мониторинг в наушники: ВКЛ'
+                : 'Слышать электрогитару в наушниках'}
+            </button>
+
+            {settings.monitorEnabled && (
+              <div className="inline-flex rounded-lg border border-amber-500/30 bg-slate-950 p-0.5">
+                {(
+                  [
+                    ['clean', 'Clean'],
+                    ['crunch', 'Crunch'],
+                  ] as [AmpTone, string][]
+                ).map(([tone, label]) => (
+                  <button
+                    key={tone}
+                    onClick={() => onUpdateSettings({ ampTone: tone })}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold cursor-pointer ${
+                      settings.ampTone === tone
+                        ? 'bg-amber-400/25 text-amber-200'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {tone === 'crunch' && <Flame className="w-3 h-3" />}
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 text-amber-100/90">
+            <label className="flex items-center gap-1.5">
+              <span>Усиление (Gain):</span>
+              <input
+                type="range"
+                min={0.5}
+                max={4}
+                step={0.1}
+                value={settings.inputGain}
+                onChange={(e) =>
+                  onUpdateSettings({ inputGain: Number(e.target.value) })
+                }
+                className="w-20 accent-amber-400"
+              />
+              <span className="font-mono font-bold w-8">
+                {settings.inputGain.toFixed(1)}x
+              </span>
+            </label>
+          </div>
+        </div>
+      )}
+
       {error && (
-        <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+        <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
           <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
           <div>
             <p>{error}</p>

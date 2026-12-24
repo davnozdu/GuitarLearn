@@ -1,4 +1,4 @@
-import type { Lesson, NoteStep, ProgressStats } from '../../../shared/types';
+import type { GuitarType, Lesson, NoteStep, ProgressStats } from '../../../shared/types';
 import { fretToNoteName, type FretPosition } from './musicTheory';
 import type { PitchFrame } from './pitchEngine';
 
@@ -10,10 +10,11 @@ export interface LiveMentorFeedback {
 
 /**
  * Real-time guitar coach analyzing exact pitch, cents, clarity/buzz,
- * and finger-placement mistakes as you play.
+ * and finger-placement mistakes as you play (tailored for classical vs electric).
  */
 export function evaluateLiveMentorFeedback(params: {
   active: boolean;
+  guitarType?: GuitarType;
   frame: PitchFrame;
   targetStep: NoteStep | null;
   detectedPosition: FretPosition | null;
@@ -24,6 +25,7 @@ export function evaluateLiveMentorFeedback(params: {
 }): LiveMentorFeedback {
   const {
     active,
+    guitarType = 'classical',
     frame,
     targetStep,
     detectedPosition,
@@ -101,7 +103,9 @@ export function evaluateLiveMentorFeedback(params: {
         headline: `Звучит выше на +${centsToTarget} центов`,
         detail:
           targetStep.fret > 0
-            ? 'Похоже, вы слишком сильно давите на струну или невольно подтягиваете её вниз. Чуть расслабьте хват.'
+            ? guitarType === 'electric'
+              ? 'На электрогитаре мягкие струны и высокие лады — вы слишком сильно давите или подтягиваете струну. Прижимайте легче!'
+              : 'Похоже, вы слишком сильно давите на струну или невольно подтягиваете её вниз. Чуть расслабьте хват.'
             : 'Открытая струна звучит выше строя — проверьте её в разделе «Тюнер».',
       };
     }
@@ -165,7 +169,8 @@ export interface MentorDailyTask {
  */
 export function buildDailyMentorPlan(
   stats: ProgressStats | null,
-  lessons: Lesson[]
+  lessons: Lesson[],
+  guitarType: GuitarType = 'classical'
 ): MentorDailyTask[] {
   const plan: MentorDailyTask[] = [];
   const completed = new Set(stats?.completedLessonIds ?? []);
@@ -178,13 +183,21 @@ export function buildDailyMentorPlan(
     reason:
       spiderBpm > 0
         ? `Попробуйте чисто пройти 2 цикла и поднять рекорд до ${spiderBpm + 4} BPM.`
-        : 'Разогреет пальцы и укрепит мизинец перед основной частью.',
+        : guitarType === 'electric'
+          ? 'Разогреет пальцы и синхронизирует левую руку с переменным штрихом медиатора (↓ ↑).'
+          : 'Разогреет пальцы и укрепит мизинец перед основной частью.',
     actionTab: 'speed',
     lessonId: 'spider-1234',
   });
 
-  // 2. Next uncompleted lesson in curriculum
-  const nextLesson = lessons.find((l) => !completed.has(l.id) && !l.isCustom) ?? lessons[0];
+  // 2. Next uncompleted lesson matching user's guitar type first
+  const matchingUncompleted = lessons.find(
+    (l) => !completed.has(l.id) && !l.isCustom && l.recommendedFor?.includes(guitarType)
+  );
+  const nextLesson =
+    matchingUncompleted ??
+    lessons.find((l) => !completed.has(l.id) && !l.isCustom) ??
+    lessons[0];
   if (nextLesson) {
     plan.push({
       step: '2. Основной урок (5 мин)',
@@ -192,17 +205,27 @@ export function buildDailyMentorPlan(
       reason:
         stats && stats.topProblemNotes.length > 0
           ? `Особое внимание на ${stats.topProblemNotes[0].noteName} (струна ${stats.topProblemNotes[0].string}, лад ${stats.topProblemNotes[0].fret}) — там чаще всего падала чистота.`
-          : 'Следующий шаг в вашей программе обучения.',
+          : guitarType === 'classical'
+            ? 'Подобрано под классическую гитару (нейлон, техника правой руки p-i-m-a).'
+            : guitarType === 'electric'
+              ? 'Подобрано под электрогитару (медиатор и расширенный гриф).'
+              : 'Следующий шаг в вашей программе обучения.',
       actionTab: 'lessons',
       lessonId: nextLesson.id,
     });
   }
 
-  // 3. Chord strumming / switching practice
+  // 3. Chord practice tailored to classical/acoustic vs electric
   plan.push({
     step: '3. Аккорды и ритм (3 мин)',
-    title: 'Смена аккордов Em ↔ Am → C → G (боем)',
-    reason: 'Тренажёр по хромаграмме в реальном времени проверит чистоту вашего боя и скорость перестановки.',
+    title:
+      guitarType === 'electric'
+        ? 'Пауэр-аккорды E5 → G5 → A5 → C5 (бой)'
+        : 'Смена открытых аккордов Em ↔ Am → C → G',
+    reason:
+      guitarType === 'electric'
+        ? 'Основа рок-риффов на электрогитаре с живым распознаванием по хромаграмме.'
+        : 'Тренажёр по хромаграмме в реальном времени проверит чистоту звучания аккордов.',
     actionTab: 'chords',
   });
 

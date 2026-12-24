@@ -1,5 +1,5 @@
 import { PitchDetector } from 'pitchy';
-import type { InputChannelMode } from '../../../shared/types';
+import type { AmpTone, GuitarType, InputChannelMode } from '../../../shared/types';
 import {
   centsBetweenFrequencies,
   frequencyToExactMidi,
@@ -31,18 +31,35 @@ export interface AudioDeviceOption {
 
 const ZERO_CHROMA = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
+function makeAmpDriveCurve(amount: number): Float32Array<ArrayBuffer> {
+  const n = 2048;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    // Soft warm tube-like tanh saturation
+    curve[i] = Math.tanh(x * amount) / Math.tanh(amount);
+  }
+  return curve;
+}
+
 export class GuitarAudioEngine {
   private audioCtx: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private inputGainNode: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
+
+  // Optional zero-latency electric guitar headphone monitor / mini-amp chain
+  private monitorHp: BiquadFilterNode | null = null;
+  private monitorShaper: WaveShaperNode | null = null;
+  private monitorCab: BiquadFilterNode | null = null;
+  private monitorGainNode: GainNode | null = null;
+
   private detector: PitchDetector<Float32Array> | null = null;
   private timeBuffer: Float32Array<ArrayBuffer> = new Float32Array(2048);
   private freqBuffer: Float32Array<ArrayBuffer> = new Float32Array(2048);
   private smoothedChroma: number[] = [...ZERO_CHROMA];
   private rafId: number | null = null;
-
-  // Smoothing buffer (median of last 3 frames reduces single-frame octave glitches)
   private freqHistory: number[] = [];
 
   // Recording state
@@ -50,24 +67,81 @@ export class GuitarAudioEngine {
   private recordedChunks: Blob[] = [];
   private recordStartTime = 0;
 
-  private noiseGate = 0.015;
-  private minClarity = 0.82;
+  private guitarType: GuitarType = 'classical';
+  private noiseGate = 0.01;
+  private minClarity = 0.78;
   private inputChannel: InputChannelMode = 'mix';
+  private inputGain = 1.35;
+  private monitorEnabled = false;
+  private ampTone: AmpTone = 'clean';
+  private monitorVolume = 0.5;
   private onFrame: ((frame: PitchFrame) => void) | null = null;
 
   updateConfig(opts: {
+    guitarType?: GuitarType;
     noiseGate?: number;
     minClarity?: number;
     inputChannel?: InputChannelMode;
+    inputGain?: number;
+    monitorEnabled?: boolean;
+    ampTone?: AmpTone;
+    monitorVolume?: number;
   }): void {
+    let needReconnect = false;
+    if (opts.guitarType !== undefined && opts.guitarType !== this.guitarType) {
+      this.guitarType = opts.guitarType;
+      // Safety: immediately mute live monitor if switched away from electric guitar
+      if (this.guitarType !== 'electric') {
+        this.monitorEnabled = false;
+      }
+      needReconnect = true;
+    }
     if (opts.noiseGate !== undefined) this.noiseGate = opts.noiseGate;
     if (opts.minClarity !== undefined) this.minClarity = opts.minClarity;
-    if (opts.inputChannel !== undefined && opts.inputChannel !== this.inputChannel) {
-      this.inputChannel = opts.inputChannel;
-      if (this.audioCtx && this.sourceNode && this.analyser) {
-        this.connectRouting();
+    if (opts.inputGain !== undefined) {
+      this.inputGain = Math.max(0.25, Math.min(5, opts.inputGain));
+      if (this.inputGainNode && this.audioCtx) {
+        this.inputGainNode.gain.setTargetAtTime(this.inputGain, this.audioCtx.currentTime, 0.02);
       }
     }
+    if (opts.inputChannel !== undefined && opts.inputChannel !== this.inputChannel) {
+      this.inputChannel = opts.inputChannel;
+      needReconnect = true;
+    }
+    if (opts.monitorEnabled !== undefined) {
+      const allowed = this.guitarType === 'electric' ? opts.monitorEnabled : false;
+      if (allowed !== this.monitorEnabled) {
+        this.monitorEnabled = allowed;
+        needReconnect = true;
+      }
+    }
+    if (opts.ampTone !== undefined && opts.ampTone !== this.ampTone) {
+      this.ampTone = opts.ampTone;
+      this.updateMonitorParams();
+    }
+    if (opts.monitorVolume !== undefined) {
+      this.monitorVolume = Math.max(0, Math.min(1, opts.monitorVolume));
+      this.updateMonitorParams();
+    }
+
+    if (needReconnect && this.audioCtx && this.sourceNode && this.analyser) {
+      this.connectRouting();
+    }
+  }
+
+  private updateMonitorParams(): void {
+    if (!this.audioCtx || !this.monitorShaper || !this.monitorCab || !this.monitorGainNode) return;
+    if (this.ampTone === 'crunch') {
+      this.monitorShaper.curve = makeAmpDriveCurve(6.5);
+      this.monitorCab.frequency.setTargetAtTime(2900, this.audioCtx.currentTime, 0.02);
+    } else {
+      this.monitorShaper.curve = makeAmpDriveCurve(1.3);
+      this.monitorCab.frequency.setTargetAtTime(4200, this.audioCtx.currentTime, 0.02);
+    }
+    const targetVol = this.monitorEnabled && this.guitarType === 'electric'
+      ? this.monitorVolume * 0.65
+      : 0;
+    this.monitorGainNode.gain.setTargetAtTime(targetVol, this.audioCtx.currentTime, 0.02);
   }
 
   async listInputDevices(): Promise<AudioDeviceOption[]> {
@@ -119,16 +193,33 @@ export class GuitarAudioEngine {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.audioCtx = new AudioCtx();
+    this.audioCtx = new AudioCtx({ latencyHint: 'interactive' });
     if (this.audioCtx.state === 'suspended') {
       await this.audioCtx.resume();
     }
 
     this.sourceNode = this.audioCtx.createMediaStreamSource(this.stream);
+    this.inputGainNode = this.audioCtx.createGain();
+    this.inputGainNode.gain.value = this.inputGain;
+
     this.analyser = this.audioCtx.createAnalyser();
-    // 4096 gives strong low-frequency resolution down to E2 (82.4 Hz) & clean chord chroma bins
     this.analyser.fftSize = 4096;
     this.analyser.smoothingTimeConstant = 0.25;
+
+    // Electric guitar mini-amp monitoring nodes
+    this.monitorHp = this.audioCtx.createBiquadFilter();
+    this.monitorHp.type = 'highpass';
+    this.monitorHp.frequency.value = 72;
+
+    this.monitorShaper = this.audioCtx.createWaveShaper();
+    this.monitorShaper.oversample = '2x';
+
+    this.monitorCab = this.audioCtx.createBiquadFilter();
+    this.monitorCab.type = 'lowpass';
+    this.monitorCab.Q.value = 0.85;
+
+    this.monitorGainNode = this.audioCtx.createGain();
+    this.monitorGainNode.gain.value = 0;
 
     this.timeBuffer = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
     this.freqBuffer = new Float32Array(
@@ -144,23 +235,45 @@ export class GuitarAudioEngine {
   }
 
   private connectRouting(): void {
-    if (!this.audioCtx || !this.sourceNode || !this.analyser) return;
+    if (!this.audioCtx || !this.sourceNode || !this.inputGainNode || !this.analyser) return;
 
     try {
       this.sourceNode.disconnect();
+      this.inputGainNode.disconnect();
+      this.monitorGainNode?.disconnect();
     } catch {
       // ignore if not connected
     }
 
+    // Channel selection into input preamp gain
     if (this.inputChannel === 'mix') {
-      this.sourceNode.connect(this.analyser);
-      return;
+      this.sourceNode.connect(this.inputGainNode);
+    } else {
+      const splitter = this.audioCtx.createChannelSplitter(2);
+      const channelIdx = this.inputChannel === 'right' ? 1 : 0;
+      this.sourceNode.connect(splitter);
+      splitter.connect(this.inputGainNode, channelIdx, 0);
     }
 
-    const splitter = this.audioCtx.createChannelSplitter(2);
-    const channelIdx = this.inputChannel === 'right' ? 1 : 0;
-    this.sourceNode.connect(splitter);
-    splitter.connect(this.analyser, channelIdx, 0);
+    // Always feed clean gained signal into pitch/chord analyser
+    this.inputGainNode.connect(this.analyser);
+
+    // Optional headphone monitoring ONLY for electric guitar
+    if (
+      this.guitarType === 'electric' &&
+      this.monitorEnabled &&
+      this.monitorHp &&
+      this.monitorShaper &&
+      this.monitorCab &&
+      this.monitorGainNode
+    ) {
+      this.inputGainNode.connect(this.monitorHp);
+      this.monitorHp.connect(this.monitorShaper);
+      this.monitorShaper.connect(this.monitorCab);
+      this.monitorCab.connect(this.monitorGainNode);
+      this.monitorGainNode.connect(this.audioCtx.destination);
+      this.updateMonitorParams();
+    }
   }
 
   private loop = (): void => {
@@ -201,7 +314,6 @@ export class GuitarAudioEngine {
       return;
     }
 
-    // Real-time chromagram extraction + EMA smoothing for stable chord strumming recognition
     const rawChroma = extractGuitarChroma(
       this.freqBuffer,
       this.audioCtx.sampleRate,
@@ -339,6 +451,12 @@ export class GuitarAudioEngine {
       }
       this.sourceNode = null;
     }
+    this.inputGainNode = null;
+    this.monitorHp = null;
+    this.monitorShaper = null;
+    this.monitorCab = null;
+    this.monitorGainNode = null;
+
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;

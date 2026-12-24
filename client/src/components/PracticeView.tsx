@@ -32,6 +32,10 @@ import {
   buildDailyMentorPlan,
   evaluateLiveMentorFeedback,
 } from '../audio/mentorEngine';
+import {
+  INSTRUMENT_PRESETS,
+  getRightHandHint,
+} from '../audio/instrumentPresets';
 import { playFretNote, playMetronomeClick, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
 import { api } from '../api/client';
@@ -105,13 +109,20 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     [lessons, selectedLessonId]
   );
 
-  const filteredLessons = useMemo(
-    () =>
+  const preset = INSTRUMENT_PRESETS[settings.guitarType];
+
+  const filteredLessons = useMemo(() => {
+    const list =
       categoryFilter === 'all'
         ? lessons
-        : lessons.filter((l) => l.category === categoryFilter),
-    [lessons, categoryFilter]
-  );
+        : lessons.filter((l) => l.category === categoryFilter);
+    // Surface lessons tailored to the currently selected guitar type first
+    return [...list].sort((a, b) => {
+      const aMatch = a.recommendedFor?.includes(settings.guitarType) ? 1 : 0;
+      const bMatch = b.recommendedFor?.includes(settings.guitarType) ? 1 : 0;
+      return bMatch - aMatch;
+    });
+  }, [lessons, categoryFilter, settings.guitarType]);
 
   const [mode, setMode] = useState<'wait' | 'metronome'>('wait');
   const [bpm, setBpm] = useState<number>(lesson?.bpm ?? settings.defaultBpm);
@@ -175,10 +186,16 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     : null;
   const targetFreq = targetMidi !== null ? midiToFrequency(targetMidi) : null;
 
+  const maxLessonFret = useMemo(
+    () => Math.max(12, ...((lesson?.steps ?? []).map((s) => s.fret))),
+    [lesson]
+  );
+  const visibleFretCount = Math.max(preset.fretCount, maxLessonFret);
+
   const detectedPosition = useMemo(() => {
     if (frame.midi === null) return null;
-    return pickBestPositionForMidi(frame.midi, currentStep, 12);
-  }, [frame.midi, currentStep]);
+    return pickBestPositionForMidi(frame.midi, currentStep, visibleFretCount);
+  }, [frame.midi, currentStep, visibleFretCount]);
 
   const centsToTarget = useMemo(() => {
     if (!frame.frequency || !targetFreq) return null;
@@ -196,6 +213,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     () =>
       evaluateLiveMentorFeedback({
         active,
+        guitarType: settings.guitarType,
         frame,
         targetStep: currentStep,
         detectedPosition,
@@ -205,6 +223,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       }),
     [
       active,
+      settings.guitarType,
       frame,
       currentStep,
       detectedPosition,
@@ -215,9 +234,19 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   );
 
   const dailyPlan = useMemo(
-    () => buildDailyMentorPlan(stats, lessons),
-    [stats, lessons]
+    () => buildDailyMentorPlan(stats, lessons, settings.guitarType),
+    [stats, lessons, settings.guitarType]
   );
+
+  const rightHandHint = useMemo(() => {
+    if (!currentStep) return null;
+    return getRightHandHint(
+      settings.guitarType,
+      currentStep.string,
+      stepIndex,
+      currentStep.rightHand
+    );
+  }, [settings.guitarType, currentStep, stepIndex]);
 
   const finishLesson = useCallback(async () => {
     if (!lesson) return;
@@ -486,7 +515,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
     slice.forEach((step, idx) => {
       const timer = window.setTimeout(() => {
-        playFretNote(step.string, step.fret, settings.referenceVolume);
+        playFretNote(step.string, step.fret, settings.referenceVolume, preset.synthTimbre);
         if (idx === slice.length - 1) {
           setIsPreviewPlaying(false);
         }
@@ -818,14 +847,19 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   Струна <strong className="text-white">{currentStep.string}</strong> •{' '}
                   {currentStep.fret === 0 ? 'открытая' : `${currentStep.fret}-й лад`}
                 </div>
-                <div>Палец: {FINGER_INFO[currentStep.finger].name}</div>
+                <div>Левая: {FINGER_INFO[currentStep.finger].name}</div>
+                {rightHandHint && (
+                  <div className="text-sky-300 font-semibold">
+                    Правая: {rightHandHint.badge}
+                  </div>
+                )}
               </div>
             </div>
           )}
 
           {/* Animated Interactive Fretboard */}
           <Fretboard
-            fretCount={12}
+            fretCount={visibleFretCount}
             targetStep={!finishedSummary ? currentStep : null}
             nextStep={!finishedSummary ? nextStep : null}
             detectedPosition={detectedPosition}
@@ -837,6 +871,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             leftHanded={settings.leftHanded}
             showNoteNames={settings.showNoteNames}
             previewVolume={settings.referenceVolume}
+            synthTimbre={preset.synthTimbre}
           />
 
           {/* Note sequence timeline */}

@@ -8,9 +8,10 @@ import {
   type FretPosition,
 } from '../audio/musicTheory';
 import { playFretNote } from '../audio/synth';
+import type { SynthTimbre } from '../audio/instrumentPresets';
 
 export interface FretboardProps {
-  /** Number of visible frets (e.g. 12) */
+  /** Number of visible frets (e.g. 12 for classical/acoustic, 15 for electric) */
   fretCount?: number;
   /** Currently expected note in a lesson */
   targetStep?: NoteStep | null;
@@ -42,9 +43,11 @@ export interface FretboardProps {
   onFretClick?: (stringNumber: 1 | 2 | 3 | 4 | 5 | 6, fret: number) => void;
   /** Sound volume when clicking frets */
   previewVolume?: number;
+  /** Synthesized reference guitar timbre */
+  synthTimbre?: SynthTimbre;
 }
 
-const INLAY_FRETS = [3, 5, 7, 9, 12];
+const INLAY_FRETS = [3, 5, 7, 9, 12, 15];
 
 export const Fretboard: React.FC<FretboardProps> = ({
   fretCount = 12,
@@ -63,6 +66,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
   extraMarkers = [],
   onFretClick,
   previewVolume = 0.55,
+  synthTimbre = 'steel',
 }) => {
   // Smooth 60fps vibration phase for active string
   const [vibPhase, setVibPhase] = useState(0);
@@ -139,7 +143,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
   };
 
   const handleCellClick = (stringNumber: 1 | 2 | 3 | 4 | 5 | 6, fret: number) => {
-    playFretNote(stringNumber, fret, previewVolume);
+    playFretNote(stringNumber, fret, previewVolume, synthTimbre);
     setClickedFlash({ string: stringNumber, fret, until: performance.now() + 550 });
     onFretClick?.(stringNumber, fret);
   };

@@ -12,6 +12,7 @@ export interface GuitarChordDef {
   name: string;
   ruName: string;
   difficulty: 'beginner' | 'easy' | 'intermediate';
+  chordType?: 'open' | 'power';
   /** Pitch classes 0=C .. 11=B belonging to the chord */
   pitchClasses: number[];
   /** Root pitch class 0..11 */
@@ -175,6 +176,96 @@ export const CHORD_LIBRARY: GuitarChordDef[] = [
     ],
     tip: 'Отличная замена сложному баррэ F на старте: лесенка из пальцев 1-2-3, 1-я струна открытая.',
   },
+  {
+    id: 'E5',
+    name: 'E5',
+    ruName: 'Ми пауэр-аккорд (рок)',
+    difficulty: 'beginner',
+    chordType: 'power',
+    pitchClasses: [4, 11], // E, B
+    rootPc: 4,
+    fingering: [
+      { string: 6, fret: 0, finger: 0 },
+      { string: 5, fret: 2, finger: 1 },
+      { string: 4, fret: 2, finger: 3 },
+      { string: 3, fret: -1, finger: 0 },
+      { string: 2, fret: -1, finger: 0 },
+      { string: 1, fret: -1, finger: 0 },
+    ],
+    tip: 'Базовый рок-аккорд для электрогитары: бейте только по 6–4 струнам, нижние струны слегка глушите ладонью.',
+  },
+  {
+    id: 'A5',
+    name: 'A5',
+    ruName: 'Ля пауэр-аккорд (рок)',
+    difficulty: 'beginner',
+    chordType: 'power',
+    pitchClasses: [9, 4], // A, E
+    rootPc: 9,
+    fingering: [
+      { string: 6, fret: -1, finger: 0 },
+      { string: 5, fret: 0, finger: 0 },
+      { string: 4, fret: 2, finger: 1 },
+      { string: 3, fret: 2, finger: 3 },
+      { string: 2, fret: -1, finger: 0 },
+      { string: 1, fret: -1, finger: 0 },
+    ],
+    tip: 'Открытая 5-я струна + 2-й лад на 4-й и 3-й струнах. Мощно звучит на электрогитаре с кранчем!',
+  },
+  {
+    id: 'G5',
+    name: 'G5',
+    ruName: 'Соль пауэр-аккорд',
+    difficulty: 'easy',
+    chordType: 'power',
+    pitchClasses: [7, 2], // G, D
+    rootPc: 7,
+    fingering: [
+      { string: 6, fret: 3, finger: 1 },
+      { string: 5, fret: 5, finger: 3 },
+      { string: 4, fret: 5, finger: 4 },
+      { string: 3, fret: -1, finger: 0 },
+      { string: 2, fret: -1, finger: 0 },
+      { string: 1, fret: -1, finger: 0 },
+    ],
+    tip: 'Передвижная форма пауэр-аккорда (1-й палец на 3-м ладу, 3-й и 4-й на 5-м). Эту же форму можно двигать по всему грифу!',
+  },
+  {
+    id: 'C5',
+    name: 'C5',
+    ruName: 'До пауэр-аккорд',
+    difficulty: 'easy',
+    chordType: 'power',
+    pitchClasses: [0, 7], // C, G
+    rootPc: 0,
+    fingering: [
+      { string: 6, fret: -1, finger: 0 },
+      { string: 5, fret: 3, finger: 1 },
+      { string: 4, fret: 5, finger: 3 },
+      { string: 3, fret: 5, finger: 4 },
+      { string: 2, fret: -1, finger: 0 },
+      { string: 1, fret: -1, finger: 0 },
+    ],
+    tip: 'Та же форма квинты от 5-й струны (3–5 лады). Кончиком указательного пальца слегка приглушайте 6-ю струну.',
+  },
+  {
+    id: 'D5',
+    name: 'D5',
+    ruName: 'Ре пауэр-аккорд',
+    difficulty: 'easy',
+    chordType: 'power',
+    pitchClasses: [2, 9], // D, A
+    rootPc: 2,
+    fingering: [
+      { string: 6, fret: -1, finger: 0 },
+      { string: 5, fret: 5, finger: 1 },
+      { string: 4, fret: 7, finger: 3 },
+      { string: 3, fret: 7, finger: 4 },
+      { string: 2, fret: -1, finger: 0 },
+      { string: 1, fret: -1, finger: 0 },
+    ],
+    tip: 'Просто сдвиньте форму C5 на 2 лада правее (5–7 лады) — и вы уже играете рок-связки!',
+  },
 ];
 
 export const CHORD_PROGRESSIONS: {
@@ -183,6 +274,7 @@ export const CHORD_PROGRESSIONS: {
   subtitle: string;
   chords: string[];
   bpm: number;
+  chordType?: 'open' | 'power';
 }[] = [
   {
     id: 'prog-em-am',
@@ -190,6 +282,7 @@ export const CHORD_PROGRESSIONS: {
     subtitle: 'Первая смена аккордов для самых начинающих',
     chords: ['Em', 'Am', 'Em', 'Am'],
     bpm: 56,
+    chordType: 'open',
   },
   {
     id: 'prog-am-c-g-em',
@@ -197,6 +290,7 @@ export const CHORD_PROGRESSIONS: {
     subtitle: 'Популярнейшая поп/рок-прогрессия (сотни песен)',
     chords: ['Am', 'C', 'G', 'Em'],
     bpm: 64,
+    chordType: 'open',
   },
   {
     id: 'prog-g-d-em-c',
@@ -204,6 +298,7 @@ export const CHORD_PROGRESSIONS: {
     subtitle: 'Классическая «золотая» четвёрка аккордов',
     chords: ['G', 'D', 'Em', 'C'],
     bpm: 68,
+    chordType: 'open',
   },
   {
     id: 'prog-am-dm-e-am',
@@ -211,6 +306,23 @@ export const CHORD_PROGRESSIONS: {
     subtitle: 'Дворовый и классический минорный квадрат',
     chords: ['Am', 'Dm', 'E', 'Am'],
     bpm: 64,
+    chordType: 'open',
+  },
+  {
+    id: 'prog-rock-power',
+    name: 'Рок-связка (Электро): E5 → G5 → A5 → C5',
+    subtitle: 'Классические пауэр-аккорды для электрогитары',
+    chords: ['E5', 'G5', 'A5', 'C5'],
+    bpm: 76,
+    chordType: 'power',
+  },
+  {
+    id: 'prog-punk-power',
+    name: 'Драйв-связка (Электро): A5 → C5 → D5 → E5',
+    subtitle: 'Быстрые переходы квинтами по грифу',
+    chords: ['A5', 'C5', 'D5', 'E5'],
+    bpm: 84,
+    chordType: 'power',
   },
 ];
 

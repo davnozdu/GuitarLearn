@@ -4,6 +4,7 @@ import type { UserSettings } from '../../../shared/types';
 import { pickBestPositionForMidi } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { SCALE_OVERLAYS } from '../data/curriculum';
+import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { Fretboard } from './Fretboard';
 import { api } from '../api/client';
 
@@ -37,10 +38,12 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
     [scaleId]
   );
 
+  const preset = INSTRUMENT_PRESETS[settings.guitarType];
+
   const detectedPosition = useMemo(() => {
     if (frame.midi === null) return null;
-    return pickBestPositionForMidi(frame.midi, null, 12);
-  }, [frame.midi]);
+    return pickBestPositionForMidi(frame.midi, null, preset.fretCount);
+  }, [frame.midi, preset.fretCount]);
 
   const handleToggleRecord = async () => {
     setSavedNotice(null);
@@ -204,7 +207,7 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
       </div>
 
       <Fretboard
-        fretCount={12}
+        fretCount={preset.fretCount}
         detectedPosition={detectedPosition}
         isBuzzing={frame.buzzing}
         signalRms={frame.rms}
@@ -213,6 +216,7 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
         scalePitchClasses={selectedScale.pitchClasses}
         scaleRoot={selectedScale.root}
         previewVolume={settings.referenceVolume}
+        synthTimbre={preset.synthTimbre}
       />
     </div>
   );

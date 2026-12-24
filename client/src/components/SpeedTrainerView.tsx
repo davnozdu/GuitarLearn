@@ -20,6 +20,7 @@ import {
 } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { evaluateLiveMentorFeedback } from '../audio/mentorEngine';
+import { INSTRUMENT_PRESETS, getRightHandHint } from '../audio/instrumentPresets';
 import { playMetronomeClick, playSuccessPing } from '../audio/synth';
 import { SPEED_DRILLS } from '../data/curriculum';
 import { Fretboard } from './Fretboard';
@@ -92,10 +93,12 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     ? midiToFrequency(fretToMidi(currentStep.string, currentStep.fret))
     : null;
 
+  const preset = INSTRUMENT_PRESETS[settings.guitarType];
+
   const detectedPosition = useMemo(() => {
     if (frame.midi === null) return null;
-    return pickBestPositionForMidi(frame.midi, currentStep, 12);
-  }, [frame.midi, currentStep]);
+    return pickBestPositionForMidi(frame.midi, currentStep, preset.fretCount);
+  }, [frame.midi, currentStep, preset.fretCount]);
 
   const centsToTarget = useMemo(() => {
     if (!frame.frequency || !targetFreq) return null;
@@ -113,6 +116,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     () =>
       evaluateLiveMentorFeedback({
         active,
+        guitarType: settings.guitarType,
         frame,
         targetStep: currentStep,
         detectedPosition,
@@ -123,6 +127,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
       }),
     [
       active,
+      settings.guitarType,
       frame,
       currentStep,
       detectedPosition,
@@ -132,6 +137,11 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
       lastTimingDeltaMs,
     ]
   );
+
+  const rightHandHint = useMemo(() => {
+    if (!currentStep) return null;
+    return getRightHandHint(settings.guitarType, currentStep.string, stepIndex);
+  }, [settings.guitarType, currentStep, stepIndex]);
 
   // Metronome loop tracking exact beat timestamp for rhythm drift analysis
   useEffect(() => {
@@ -516,7 +526,14 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
             )}
             <div>
               <div className="text-sm font-bold text-white">{mentorFeedback.headline}</div>
-              <div className="text-xs text-slate-300">{mentorFeedback.detail}</div>
+              <div className="text-xs text-slate-300">
+                {mentorFeedback.detail}
+                {rightHandHint && (
+                  <span className="ml-2 text-sky-300 font-semibold">
+                    • Правая рука: {rightHandHint.badge}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -545,7 +562,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
 
         {/* Animated Fretboard */}
         <Fretboard
-          fretCount={12}
+          fretCount={preset.fretCount}
           targetStep={currentStep}
           nextStep={nextStep}
           detectedPosition={detectedPosition}
@@ -557,6 +574,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
           leftHanded={settings.leftHanded}
           showNoteNames={settings.showNoteNames}
           previewVolume={settings.referenceVolume}
+          synthTimbre={preset.synthTimbre}
         />
 
         {/* Progress strip */}
