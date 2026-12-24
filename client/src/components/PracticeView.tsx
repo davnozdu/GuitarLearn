@@ -63,6 +63,7 @@ interface PracticeViewProps {
   onStopRecording: () => Promise<{ blob: Blob; durationSec: number } | null>;
   onSessionSaved: () => void;
   onNavigateTab: (tab: 'tuner' | 'lessons' | 'speed' | 'chords') => void;
+  onBeforeStart?: (proceed: () => void) => void;
 }
 
 const CATEGORY_LABELS: Record<LessonCategory | 'all', string> = {
@@ -101,6 +102,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   onStopRecording,
   onSessionSaved,
   onNavigateTab,
+  onBeforeStart,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<LessonCategory | 'all'>('all');
   const [selectedLessonId, setSelectedLessonId] = useState<string>(
@@ -508,7 +510,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     finishLesson,
   ]);
 
-  const startPractice = async () => {
+  const runStartPractice = () => {
     if (!lesson) return;
     if (!connected) onConnect();
     metricsRef.current = new Map();
@@ -528,6 +530,14 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       } catch {
         // ignore
       }
+    }
+  };
+
+  const startPractice = () => {
+    if (onBeforeStart) {
+      onBeforeStart(runStartPractice);
+    } else {
+      runStartPractice();
     }
   };
 

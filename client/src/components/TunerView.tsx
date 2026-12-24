@@ -15,6 +15,7 @@ interface TunerViewProps {
   onConnect: () => void;
   referenceVolume: number;
   synthTimbre: SynthTimbre;
+  onOpenGuidedWizard?: () => void;
 }
 
 export const TunerView: React.FC<TunerViewProps> = ({
@@ -23,6 +24,7 @@ export const TunerView: React.FC<TunerViewProps> = ({
   onConnect,
   referenceVolume,
   synthTimbre,
+  onOpenGuidedWizard,
 }) => {
   const [lockedString, setLockedString] = useState<number | null>(null);
 
@@ -64,14 +66,24 @@ export const TunerView: React.FC<TunerViewProps> = ({
               Стандартный строй E–A–D–G–B–e • 440 Гц
             </p>
           </div>
-          {lockedString !== null && (
-            <button
-              onClick={() => setLockedString(null)}
-              className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/25 cursor-pointer"
-            >
-              Автоопределение струны
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {onOpenGuidedWizard && (
+              <button
+                onClick={onOpenGuidedWizard}
+                className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+              >
+                Пошаговый мастер (6 → 1)
+              </button>
+            )}
+            {lockedString !== null && (
+              <button
+                onClick={() => setLockedString(null)}
+                className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/25 cursor-pointer"
+              >
+                Автоопределение струны
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Semicircle gauge */}

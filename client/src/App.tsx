@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Guitar,
   BookOpen,
@@ -32,6 +32,7 @@ import { FreePlayView } from './components/FreePlayView';
 import { ProgressView } from './components/ProgressView';
 import { SongsView } from './components/SongsView';
 import { SettingsView } from './components/SettingsView';
+import { PrePracticeTunerModal } from './components/PrePracticeTunerModal';
 
 type TabId =
   | 'lessons'
@@ -66,6 +67,15 @@ export function App() {
   const [customSongs, setCustomSongs] = useState<Lesson[]>([]);
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [targetLessonId, setTargetLessonId] = useState<string | null>(null);
+  const [tunerModalOpen, setTunerModalOpen] = useState(false);
+  const [isGuitarTuned, setIsGuitarTuned] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('guitarlearn_tuned') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const pendingStartActionRef = useRef<(() => void) | null>(null);
 
   const audio = useAudioEngine(settings);
 
@@ -105,12 +115,54 @@ export function App() {
   const handleSelectGuitarType = useCallback(
     async (guitarType: GuitarType) => {
       const presetPatch = INSTRUMENT_PRESETS[guitarType].settingsPatch;
+      setIsGuitarTuned(false);
+      try {
+        sessionStorage.removeItem('guitarlearn_tuned');
+      } catch {
+        // ignore
+      }
       await handleUpdateSettings(presetPatch);
     },
     [handleUpdateSettings]
   );
 
   const activePreset = INSTRUMENT_PRESETS[settings.guitarType];
+
+  const markTunedAndResume = useCallback(() => {
+    setIsGuitarTuned(true);
+    try {
+      sessionStorage.setItem('guitarlearn_tuned', '1');
+    } catch {
+      // ignore storage errors
+    }
+    setTunerModalOpen(false);
+    const nextAction = pendingStartActionRef.current;
+    pendingStartActionRef.current = null;
+    nextAction?.();
+  }, []);
+
+  const handleBeforeStartPractice = useCallback(
+    (proceed: () => void) => {
+      if (isGuitarTuned) {
+        proceed();
+        return;
+      }
+      pendingStartActionRef.current = proceed;
+      if (!audio.connected) {
+        void audio.start();
+      }
+      setTunerModalOpen(true);
+    },
+    [isGuitarTuned, audio]
+  );
+
+  const handleOpenTuneWizard = useCallback(() => {
+    pendingStartActionRef.current = null;
+    if (!audio.connected) {
+      void audio.start();
+    }
+    setTunerModalOpen(true);
+  }, [audio]);
 
   const allLessons = useMemo(
     () => [...BUILTIN_LESSONS, ...customSongs],
@@ -179,6 +231,8 @@ export function App() {
           onSelectDevice={(id) => void audio.switchDevice(id)}
           onSelectGuitarType={(gt) => void handleSelectGuitarType(gt)}
           onUpdateSettings={handleUpdateSettings}
+          isGuitarTuned={isGuitarTuned}
+          onOpenTuneWizard={handleOpenTuneWizard}
         />
 
         {activeTab === 'lessons' && (
@@ -196,6 +250,7 @@ export function App() {
             onStopRecording={audio.stopRecording}
             onSessionSaved={() => void refreshData()}
             onNavigateTab={(t) => setActiveTab(t)}
+            onBeforeStart={handleBeforeStartPractice}
           />
         )}
 
@@ -207,6 +262,7 @@ export function App() {
             settings={settings}
             onConnect={() => void audio.start()}
             onSessionSaved={() => void refreshData()}
+            onBeforeStart={handleBeforeStartPractice}
           />
         )}
 
@@ -227,6 +283,7 @@ export function App() {
             onConnect={() => void audio.start()}
             referenceVolume={settings.referenceVolume}
             synthTimbre={activePreset.synthTimbre}
+            onOpenGuidedWizard={handleOpenTuneWizard}
           />
         )}
 
@@ -269,6 +326,21 @@ export function App() {
           />
         )}
       </main>
+
+      <PrePracticeTunerModal
+        open={tunerModalOpen}
+        frame={audio.frame}
+        connected={audio.connected}
+        referenceVolume={settings.referenceVolume}
+        synthTimbre={activePreset.synthTimbre}
+        onConnect={() => void audio.start()}
+        onComplete={markTunedAndResume}
+        onSkip={markTunedAndResume}
+        onClose={() => {
+          pendingStartActionRef.current = null;
+          setTunerModalOpen(false);
+        }}
+      />
     </div>
   );
 }

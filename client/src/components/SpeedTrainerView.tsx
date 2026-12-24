@@ -33,6 +33,7 @@ interface SpeedTrainerViewProps {
   settings: UserSettings;
   onConnect: () => void;
   onSessionSaved: () => void;
+  onBeforeStart?: (proceed: () => void) => void;
 }
 
 export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
@@ -42,6 +43,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
   settings,
   onConnect,
   onSessionSaved,
+  onBeforeStart,
 }) => {
   const [drillId, setDrillId] = useState(SPEED_DRILLS[0].id);
   const drill = useMemo(
@@ -334,7 +336,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     completeCycle,
   ]);
 
-  const handleStart = () => {
+  const runStart = () => {
     if (!connected) onConnect();
     cycleStartRef.current = performance.now();
     cycleWrongRef.current = 0;
@@ -348,6 +350,14 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     setCycleCount(0);
     setCycleBanner(null);
     setActive(true);
+  };
+
+  const handleStart = () => {
+    if (onBeforeStart) {
+      onBeforeStart(runStart);
+    } else {
+      runStart();
+    }
   };
 
   const personalBest = bestBpmByLesson[drill.id] ?? 0;

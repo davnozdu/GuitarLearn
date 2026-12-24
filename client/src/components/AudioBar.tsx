@@ -6,6 +6,8 @@ import {
   SlidersHorizontal,
   Headphones,
   Flame,
+  Gauge,
+  CheckCircle2,
 } from 'lucide-react';
 import type {
   AmpTone,
@@ -29,6 +31,8 @@ interface AudioBarProps {
   onSelectDevice: (deviceId: string) => void;
   onSelectGuitarType: (guitarType: GuitarType) => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
+  isGuitarTuned?: boolean;
+  onOpenTuneWizard?: () => void;
 }
 
 export const AudioBar: React.FC<AudioBarProps> = ({
@@ -44,6 +48,8 @@ export const AudioBar: React.FC<AudioBarProps> = ({
   onSelectDevice,
   onSelectGuitarType,
   onUpdateSettings,
+  isGuitarTuned = false,
+  onOpenTuneWizard,
 }) => {
   const levelPct = Math.min(100, Math.round(frame.rms * 450));
   const gatePct = Math.min(100, Math.round(settings.noiseGate * 450));
@@ -95,6 +101,31 @@ export const AudioBar: React.FC<AudioBarProps> = ({
               </button>
             ))}
           </div>
+
+          {/* 1-Click Pre-Practice Tuning Wizard button */}
+          {onOpenTuneWizard && (
+            <button
+              onClick={onOpenTuneWizard}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition cursor-pointer border ${
+                isGuitarTuned
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+              }`}
+              title="Пошаговая проверка и настройка всех 6 струн перед занятием"
+            >
+              {isGuitarTuned ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                  Строй ОК
+                </>
+              ) : (
+                <>
+                  <Gauge className="w-3.5 h-3.5 text-sky-300" />
+                  Настроить струны
+                </>
+              )}
+            </button>
+          )}
 
           {/* Live detected note readout */}
           <div className="flex items-center gap-2 rounded-xl bg-slate-950/80 border border-slate-800 px-3 py-1.5 min-w-[144px]">
