@@ -7,6 +7,7 @@ import {
   fretToNoteName,
   midiToNoteInfo,
   type FretPosition,
+  type TuningOffset,
 } from '../audio/musicTheory';
 import { playFretNote } from '../audio/synth';
 import type { SynthTimbre } from '../audio/instrumentPresets';
@@ -53,7 +54,7 @@ export interface FretboardProps {
   /** Synthesized reference guitar timbre */
   synthTimbre?: SynthTimbre;
   /** Semitone shift from standard E2–E4 tuning (+5 for Guitalele A2–A4) */
-  semitoneOffset?: number;
+  semitoneOffset?: TuningOffset;
   /** Opacity (0..1) of target & upcoming guide markers for Memory Mode */
   hintOpacity?: number;
   /** Hide target & upcoming guide markers completely (Memory Mode stage 3) */

@@ -114,6 +114,10 @@ export async function buildAppServer(
       if (req.url.startsWith('/api/') || req.url.startsWith('/certs/')) {
         return reply.code(404).send({ error: 'Not found' });
       }
+      // Несуществующий файл — это 404, а не главная страница: иначе клиент примет HTML за модель нейросети
+      if (path.extname(req.url.split('?')[0])) {
+        return reply.code(404).type('text/plain').send('Not found');
+      }
       return reply.sendFile('index.html');
     });
   }

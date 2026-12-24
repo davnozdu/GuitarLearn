@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Bell,
 } from 'lucide-react';
+import { localDateKey } from '../localDate';
 import type { ProgressStats, UserSettings } from '../../../shared/types';
 
 export interface AnimatedCoachProps {
@@ -34,7 +35,7 @@ export const AnimatedCoach: React.FC<AnimatedCoachProps> = ({
   const [tipIndex, setTipIndex] = useState(0);
   const [reminderBadge, setReminderBadge] = useState(false);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = localDateKey();
   const todayMinutes = useMemo(() => {
     const today = stats?.dailyMinutes.find((d) => d.date === todayIso);
     return today?.minutes ?? 0;

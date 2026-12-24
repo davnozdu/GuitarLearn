@@ -278,6 +278,7 @@ export class GrooveBackingPlayer {
 
   private bpm = 80;
   private pattern: DrumPatternId = 'click';
+  private runId = 0;
   private volume = 0.65;
   private onBeat?: (beat1to4: number, perfTimestampMs: number) => void;
 
@@ -316,6 +317,7 @@ export class GrooveBackingPlayer {
     }
 
     this.running = true;
+    this.runId += 1;
     this.stepIdx = 0;
     this.nextStepTime = this.ctx.currentTime + 0.035;
     this.timerId = window.setInterval(() => this.scheduler(), 25);
@@ -387,8 +389,9 @@ export class GrooveBackingPlayer {
       if (isMainBeat && this.onBeat) {
         const delayMs = Math.max(0, (this.nextStepTime - this.ctx.currentTime) * 1000);
         const scheduledPerf = performance.now() + delayMs;
+        const runId = this.runId;
         window.setTimeout(() => {
-          if (!this.running) return;
+          if (!this.running || runId !== this.runId) return;
           this.onBeat?.(beatInBar, scheduledPerf);
         }, delayMs);
       }

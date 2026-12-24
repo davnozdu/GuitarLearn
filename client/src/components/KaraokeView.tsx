@@ -18,14 +18,16 @@ import type { ChordSong, UserSettings } from '../../../shared/types';
 import {
   CHORD_LIBRARY,
   analyzeChroma,
+  findChordDef,
   transposeChordDef,
   type GuitarChordDef,
 } from '../audio/chordEngine';
-import { NOTE_NAMES } from '../audio/musicTheory';
+import type { TuningOffset } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { playFretNote, playSuccessPing } from '../audio/synth';
 import { BUILTIN_KARAOKE_SONGS } from '../data/karaokeSongs';
+import { normalizeChordsOverLyrics, parseChordSongContent } from '../karaoke/songText';
 import { ChordBox } from './ChordBox';
 import { api } from '../api/client';
 
@@ -34,139 +36,17 @@ interface KaraokeViewProps {
   frame: PitchFrame;
   connected: boolean;
   settings: UserSettings;
-  effectiveOffset: number;
+  effectiveOffset: TuningOffset;
   onConnect: () => void;
   onSongsChanged: () => void;
 }
 
-interface ParsedSegment {
-  chord?: string;
-  chordIndex?: number;
-  text: string;
-}
-
-interface ParsedLine {
-  segments: ParsedSegment[];
-}
-
-const CHORD_TOKEN_RX = /^[A-G][#b]?(m|maj7|m7|7|5|sus2|sus4|dim|add9)?$/;
-
-function transposeChordName(name: string, semitones: number): string {
-  if (semitones === 0) return name;
-  const m = name.match(/^([A-G])([#b]?)(.*)$/);
-  if (!m) return name;
-  const baseMap: Record<string, number> = {
-    C: 0,
-    D: 2,
-    E: 4,
-    F: 5,
-    G: 7,
-    A: 9,
-    B: 11,
-  };
-  let pc = baseMap[m[1]] ?? 0;
-  if (m[2] === '#') pc += 1;
-  else if (m[2] === 'b') pc -= 1;
-  const nextPc = ((pc + semitones) % 12 + 12) % 12;
-  return `${NOTE_NAMES[nextPc]}${m[3]}`;
-}
-
-/**
- * Converts pasted chords-above-lyrics format (e.g. AmDm / Ultimate Guitar) into inline "[Am]word" ChordPro format!
- */
-function normalizeChordsOverLyrics(raw: string): string {
-  const lines = raw.replace(/\r/g, '').split('\n');
-  const out: string[] = [];
-
-  const isChordLine = (line: string): boolean => {
-    const tokens = line.trim().split(/\s+/).filter(Boolean);
-    if (tokens.length === 0) return false;
-    const valid = tokens.filter((t) => CHORD_TOKEN_RX.test(t)).length;
-    return valid / tokens.length >= 0.75;
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.includes('[') && isChordLine(line) && i + 1 < lines.length && lines[i + 1].trim() && !isChordLine(lines[i + 1])) {
-      const lyric = lines[i + 1];
-      const matches: { chord: string; col: number }[] = [];
-      const rx = /[A-G][#b]?(?:m|maj7|m7|7|5|sus2|sus4|dim|add9)?/g;
-      let m: RegExpExecArray | null;
-      while ((m = rx.exec(line)) !== null) {
-        matches.push({ chord: m[0], col: m.index });
-      }
-      // Insert from right to left so column indices remain accurate
-      let merged = lyric;
-      for (let k = matches.length - 1; k >= 0; k--) {
-        const pos = Math.min(merged.length, matches[k].col);
-        merged = `${merged.slice(0, pos)}[${matches[k].chord}]${merged.slice(pos)}`;
-      }
-      out.push(merged);
-      i += 1;
-    } else {
-      out.push(line);
-    }
-  }
-  return out.join('\n');
-}
-
-function parseChordSongContent(
-  content: string,
-  transposeSemitones: number
-): { lines: ParsedLine[]; chordSequence: { chord: string; lineIdx: number }[] } {
-  const rawLines = content.replace(/\r/g, '').split('\n');
-  const lines: ParsedLine[] = [];
-  const chordSequence: { chord: string; lineIdx: number }[] = [];
-
-  rawLines.forEach((raw, lineIdx) => {
-    const segments: ParsedSegment[] = [];
-    const rx = /\[([^\]]+)\]/g;
-    let lastIdx = 0;
-    let m: RegExpExecArray | null;
-    let pendingChord: string | undefined;
-
-    while ((m = rx.exec(raw)) !== null) {
-      const textBefore = raw.slice(lastIdx, m.index);
-      if (textBefore || pendingChord) {
-        let chordIdx: number | undefined;
-        if (pendingChord) {
-          chordIdx = chordSequence.length;
-          chordSequence.push({ chord: pendingChord, lineIdx });
-        }
-        segments.push({ chord: pendingChord, chordIndex: chordIdx, text: textBefore });
-      }
-      pendingChord = transposeChordName(m[1].trim(), transposeSemitones);
-      lastIdx = m.index + m[0].length;
-    }
-
-    const tail = raw.slice(lastIdx);
-    if (tail || pendingChord) {
-      let chordIdx: number | undefined;
-      if (pendingChord) {
-        chordIdx = chordSequence.length;
-        chordSequence.push({ chord: pendingChord, lineIdx });
-      }
-      segments.push({ chord: pendingChord, chordIndex: chordIdx, text: tail });
-    }
-
-    lines.push({ segments });
-  });
-
-  return { lines, chordSequence };
-}
-
-function findChordDefByName(name: string): GuitarChordDef {
-  const exact = CHORD_LIBRARY.find((c) => c.name.toLowerCase() === name.toLowerCase());
-  if (exact) return exact;
-  // Fallback simplify (e.g. Am7 -> Am, G7 -> G, F -> Fmaj7)
-  if (name === 'F' || name === 'Fm') {
-    return CHORD_LIBRARY.find((c) => c.id === 'Fmaj7') ?? CHORD_LIBRARY[0];
-  }
-  const base = name.replace(/(maj7|m7|7|sus2|sus4|add9)$/, '');
-  return (
-    CHORD_LIBRARY.find((c) => c.name.toLowerCase() === base.toLowerCase()) ??
-    CHORD_LIBRARY[0]
-  );
+/** Незнакомый аккорд (например, Am9) упрощаем до трезвучия и честно говорим об этом */
+function resolveChord(name: string): { def: GuitarChordDef; simplifiedFrom: string | null } {
+  const exact = findChordDef(name);
+  if (exact) return { def: exact, simplifiedFrom: null };
+  const triad = findChordDef(name.replace(/^([A-H][#b♯♭]?)(m(?!aj))?.*$/, '$1$2'));
+  return { def: triad ?? CHORD_LIBRARY[0], simplifiedFrom: name };
 }
 
 export const KaraokeView: React.FC<KaraokeViewProps> = ({
@@ -210,6 +90,10 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
   const cooldownRef = useRef<number>(0);
   const bpmRef = useRef(bpm);
   bpmRef.current = bpm;
+  const activeChordIdxRef = useRef(activeChordIdx);
+  activeChordIdxRef.current = activeChordIdx;
+  const lastStrumRef = useRef<{ chord: string; onsetId: number } | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     if (song) {
@@ -228,15 +112,18 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
   const currentChordEntry = parsed.chordSequence[activeChordIdx] ?? null;
   const nextChordEntry = parsed.chordSequence[activeChordIdx + 1] ?? null;
 
-  const currentChordDef = useMemo(() => {
-    const raw = findChordDefByName(currentChordEntry?.chord ?? 'Am');
-    return transposeChordDef(raw, effectiveOffset);
-  }, [currentChordEntry?.chord, effectiveOffset]);
+  const currentChord = useMemo(
+    () => resolveChord(currentChordEntry?.chord ?? 'Am'),
+    [currentChordEntry?.chord]
+  );
+  const currentChordDef = useMemo(
+    () => transposeChordDef(currentChord.def, effectiveOffset),
+    [currentChord, effectiveOffset]
+  );
 
   const nextChordDef = useMemo(() => {
     if (!nextChordEntry) return null;
-    const raw = findChordDefByName(nextChordEntry.chord);
-    return transposeChordDef(raw, effectiveOffset);
+    return transposeChordDef(resolveChord(nextChordEntry.chord).def, effectiveOffset);
   }, [nextChordEntry, effectiveOffset]);
 
   // Auto-scroll timer mode (responds to BPM slider live!)
@@ -251,14 +138,13 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
       const ms = Math.round((60 / Math.max(35, bpmRef.current)) * 2000);
       timer = window.setTimeout(() => {
         if (cancelled) return;
-        setActiveChordIdx((idx) => {
-          const next = idx + 1;
-          if (next >= parsed.chordSequence.length) {
-            setRunning(false);
-            return 0;
-          }
-          return next;
-        });
+        const next = activeChordIdxRef.current + 1;
+        if (next >= parsed.chordSequence.length) {
+          setRunning(false);
+          setActiveChordIdx(0);
+          return;
+        }
+        setActiveChordIdx(next);
         step();
       }, ms);
     };
@@ -291,9 +177,14 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
     const now = frame.timestamp || performance.now();
     if (now < cooldownRef.current) return;
 
-    if (chordMatchedNow) {
+    // Тот же аккорд подряд нужно ударить заново: звон прошлого удара не листает песню дальше
+    const chordName = parsed.chordSequence[activeChordIdx]?.chord ?? '';
+    const stillRinging =
+      lastStrumRef.current?.chord === chordName && lastStrumRef.current.onsetId === frame.onsetId;
+    if (chordMatchedNow && !stillRinging) {
       if (holdStartRef.current === null) holdStartRef.current = now;
       if (now - holdStartRef.current >= 150) {
+        lastStrumRef.current = { chord: chordName, onsetId: frame.onsetId };
         holdStartRef.current = null;
         cooldownRef.current = now + 520;
         playSuccessPing(settings.referenceVolume * 0.4);
@@ -309,7 +200,8 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
     playMode,
     frame,
     chordMatchedNow,
-    parsed.chordSequence.length,
+    activeChordIdx,
+    parsed.chordSequence,
     settings.referenceVolume,
   ]);
 
@@ -361,7 +253,13 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
   };
 
   const handleDeleteSong = async (id: string) => {
-    await api.deleteChordSong(id);
+    setDeleteError(null);
+    try {
+      await api.deleteChordSong(id);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Не удалось удалить песню');
+      return;
+    }
     onSongsChanged();
     if (selectedId === id) {
       setSelectedId(BUILTIN_KARAOKE_SONGS[0].id);
@@ -381,6 +279,8 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
           <Plus className="w-4 h-4" />
           Вставить свою песню с аккордами
         </button>
+
+        {deleteError && <p className="text-xs text-rose-300">{deleteError}</p>}
 
         <div className="space-y-1.5 max-h-[560px] overflow-y-auto pr-1">
           {allSongs.map((item) => {
@@ -568,7 +468,7 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
                                 }
                                 strumChordAudio(
                                   transposeChordDef(
-                                    findChordDefByName(seg.chord!),
+                                    resolveChord(seg.chord!).def,
                                     effectiveOffset
                                   )
                                 );
@@ -632,6 +532,11 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
 
             <div className="flex flex-col items-center gap-2">
               <ChordBox chord={currentChordDef} leftHanded={settings.leftHanded} />
+              {currentChord.simplifiedFrom && (
+                <p className="text-[11px] text-amber-200">
+                  Для {currentChord.simplifiedFrom} нет схемы: показан упрощённый {currentChord.def.name}.
+                </p>
+              )}
               <button
                 onClick={() => strumChordAudio(currentChordDef)}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"

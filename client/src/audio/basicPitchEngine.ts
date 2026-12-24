@@ -1,6 +1,6 @@
 import type { NoteStep } from '../../../shared/types';
 import { CHORD_LIBRARY, transposeChordDef } from './chordEngine';
-import { midiToNoteInfo } from './musicTheory';
+import { fretToMidi, midiToNoteInfo, type TuningOffset } from './musicTheory';
 
 export interface TranscribedNote {
   startSec: number;
@@ -30,19 +30,13 @@ const LOCAL_MODEL_URL = '/basic-pitch/model/model.json';
 const CDN_MODEL_URL =
   'https://unpkg.com/@spotify/basic-pitch@1.0.1/model/model.json';
 
-const OPEN_STRING_MIDI: Record<1 | 2 | 3 | 4 | 5 | 6, number> = {
-  1: 64,
-  2: 59,
-  3: 55,
-  4: 50,
-  5: 45,
-  6: 40,
-};
-
-async function urlExists(url: string): Promise<boolean> {
+/** Настоящая модель, а не HTML-страница приложения с кодом 200 */
+async function isModelAvailable(url: string): Promise<boolean> {
   try {
-    const res = await fetch(url, { method: 'HEAD' });
-    return res.ok;
+    const res = await fetch(url);
+    if (!res.ok) return false;
+    const manifest = (await res.json()) as { weightsManifest?: unknown };
+    return Array.isArray(manifest.weightsManifest);
   } catch {
     return false;
   }
@@ -89,30 +83,32 @@ async function decodeToMono22050(arrayBuffer: ArrayBuffer): Promise<{
 function notesToGuitarTabSteps(
   notes: TranscribedNote[],
   estimatedBpm: number,
-  semitoneOffset = 0,
+  semitoneOffset: TuningOffset = 0,
   maxSteps = 96
 ): NoteStep[] {
   if (notes.length === 0) return [];
 
   // Collapse simultaneous chord attacks to highest melodic voice for single-line tablature
   const sorted = [...notes].sort((a, b) => a.startSec - b.startSec || b.midi - a.midi);
-  const melodic: { midi: number; beats: number }[] = [];
-
-  for (let i = 0; i < sorted.length; i++) {
-    const n = sorted[i];
-    if (melodic.length > 0 && Math.abs(n.startSec - sorted[i - 1].startSec) < 0.065) {
+  const attacks: { startSec: number; endSec: number; midi: number }[] = [];
+  for (const n of sorted) {
+    const last = attacks[attacks.length - 1];
+    if (last && n.startSec - last.startSec < 0.065) {
+      last.midi = Math.max(last.midi, n.midi);
       continue;
     }
-    const nextStart = i + 1 < sorted.length ? sorted[i + 1].startSec : n.startSec + n.durationSec;
-    const gapSec = Math.max(0.12, nextStart - n.startSec);
+    if (attacks.length > maxSteps) break;
+    attacks.push({ startSec: n.startSec, endSec: n.startSec + n.durationSec, midi: n.midi });
+  }
+  const melodic = attacks.slice(0, maxSteps).map((n, i) => {
+    const gapSec = Math.max(0.12, (attacks[i + 1]?.startSec ?? n.endSec) - n.startSec);
     const rawBeats = (gapSec * estimatedBpm) / 60;
     const beats = rawBeats <= 0.65 ? 0.5 : rawBeats <= 1.4 ? 1 : rawBeats <= 2.4 ? 2 : 3;
-    melodic.push({ midi: n.midi, beats });
-    if (melodic.length >= maxSteps) break;
-  }
+    return { midi: n.midi, beats };
+  });
 
-  const minG = 40 + semitoneOffset;
-  const maxG = 76 + semitoneOffset;
+  const minG = fretToMidi(6, 0, semitoneOffset);
+  const maxG = fretToMidi(1, 12, semitoneOffset);
 
   // Auto-octave align into playable guitar range
   const midis = melodic.map((m) => {
@@ -125,7 +121,7 @@ function notesToGuitarTabSteps(
   const layers = midis.map((m) => {
     const cands: { string: 1 | 2 | 3 | 4 | 5 | 6; fret: number; cost: number }[] = [];
     for (const s of [1, 2, 3, 4, 5, 6] as const) {
-      const f = m - (OPEN_STRING_MIDI[s] + semitoneOffset);
+      const f = m - (fretToMidi(s, 0, semitoneOffset));
       if (f >= 0 && f <= 15) {
         const cost = f === 0 ? 0 : f <= 4 ? f * 0.55 : 2.5 + (f - 4) * 1.15;
         cands.push({ string: s, fret: f, cost });
@@ -133,7 +129,7 @@ function notesToGuitarTabSteps(
     }
     return cands.length > 0
       ? cands
-      : [{ string: 1 as const, fret: Math.max(0, Math.min(15, m - (64 + semitoneOffset))), cost: 10 }];
+      : [{ string: 1 as const, fret: Math.max(0, Math.min(15, m - fretToMidi(1, 0, semitoneOffset))), cost: 10 }];
   });
 
   const dpCost: number[][] = [layers[0].map((c) => c.cost)];
@@ -193,7 +189,7 @@ function notesToGuitarTabSteps(
 
 function detectChordsFromPolyNotes(
   notes: TranscribedNote[],
-  semitoneOffset = 0
+  semitoneOffset: TuningOffset = 0
 ): { chords: string[]; maxPolyphony: number } {
   if (notes.length === 0) return { chords: [], maxPolyphony: 0 };
 
@@ -238,12 +234,16 @@ async function getBasicPitchInstance() {
   if (!cachedBpPromise) {
     cachedBpPromise = (async () => {
       const mod = await import('@spotify/basic-pitch');
-      const hasLocal = await urlExists(LOCAL_MODEL_URL);
+      const hasLocal = await isModelAvailable(LOCAL_MODEL_URL);
       const modelUrl = hasLocal ? LOCAL_MODEL_URL : CDN_MODEL_URL;
       const bp = new mod.BasicPitch(modelUrl);
       await bp.model;
       return { bp, mod, sourceMode: hasLocal ? ('local' as const) : ('cdn' as const) };
     })();
+    // Неудачную загрузку не запоминаем: следующая попытка начнётся заново
+    cachedBpPromise.catch(() => {
+      cachedBpPromise = null;
+    });
   }
   return cachedBpPromise;
 }
@@ -255,7 +255,7 @@ async function getBasicPitchInstance() {
 export async function transcribeAudioWithSpotifyAI(
   source: File | Blob | string,
   opts?: {
-    semitoneOffset?: number;
+    semitoneOffset?: TuningOffset;
     maxNotes?: number;
     onProgress?: (pct: number, stage: string) => void;
   }

@@ -1,5 +1,20 @@
-import { fretToMidi, midiToFrequency } from './musicTheory';
+import { fretToMidi, midiToFrequency, type TuningOffset } from './musicTheory';
 import type { SynthTimbre } from './instrumentPresets';
+import { karplusStrong } from './karplus';
+
+let referenceSoundingUntil = 0;
+
+function markReferenceSounding(durationMs: number): void {
+  referenceSoundingUntil = Math.max(referenceSoundingUntil, performance.now() + durationMs);
+}
+
+/**
+ * До какого момента (performance.now) из динамиков слышна нота самого тренажёра.
+ * Микрофон в это время слышит её, а не гитару, поэтому засчитывать ничего нельзя.
+ */
+export function getReferenceSoundingUntil(): number {
+  return referenceSoundingUntil;
+}
 
 let sharedSynthCtx: AudioContext | null = null;
 
@@ -37,53 +52,19 @@ export function playGuitarNote(
       : timbre === 'guitalele'
         ? durationSec * 0.78
         : durationSec;
-  const totalSamples = Math.floor(sampleRate * effectiveDuration);
-  const buffer = ctx.createBuffer(1, totalSamples, sampleRate);
-  const data = buffer.getChannelData(0);
-
-  const period = Math.max(2, Math.round(sampleRate / frequency));
-  const ring = new Float32Array(period);
-
-  const smoothFactor =
-    timbre === 'nylon'
-      ? 0.72
-      : timbre === 'guitalele'
-        ? 0.56
-        : timbre === 'electric'
-          ? 0.25
-          : 0.42;
-  let prev = 0;
-  for (let i = 0; i < period; i++) {
-    const noise = Math.random() * 2 - 1;
-    ring[i] = (1 - smoothFactor) * noise + smoothFactor * prev;
-    prev = ring[i];
-  }
-
-  const baseDecay =
-    timbre === 'guitalele'
-      ? 0.988
-      : timbre === 'nylon'
-        ? 0.992
-        : timbre === 'electric'
-          ? 0.9972
-          : 0.995;
-  const decay = frequency < 140 ? Math.min(0.998, baseDecay + 0.0015) : baseDecay;
-
-  let idx = 0;
-  for (let i = 0; i < totalSamples; i++) {
-    const current = ring[idx];
-    const next = ring[(idx + 1) % period];
-    const avg =
-      timbre === 'nylon'
-        ? (0.35 * current + 0.65 * next) * decay
-        : 0.5 * (current + next) * decay;
-    data[i] = current;
-    ring[idx] = avg;
-    idx = (idx + 1) % period;
-  }
+  markReferenceSounding(effectiveDuration * 0.75 * 1000);
+  const { data, playbackRate } = karplusStrong(
+    frequency,
+    sampleRate,
+    effectiveDuration * 1.05,
+    timbre
+  );
+  const buffer = ctx.createBuffer(1, data.length, sampleRate);
+  buffer.copyToChannel(data, 0);
 
   const source = ctx.createBufferSource();
   source.buffer = buffer;
+  source.playbackRate.value = playbackRate;
 
   const filter = ctx.createBiquadFilter();
   filter.type = 'lowpass';
@@ -114,9 +95,9 @@ export function playFretNote(
   fret: number,
   volume = 0.6,
   timbre: SynthTimbre = 'steel',
-  semitoneOffset = 0
+  tuning: TuningOffset = 0
 ): void {
-  const freq = midiToFrequency(fretToMidi(stringNumber, fret, semitoneOffset));
+  const freq = midiToFrequency(fretToMidi(stringNumber, fret, tuning));
   playGuitarNote(freq, volume, 1.5, timbre);
 }
 

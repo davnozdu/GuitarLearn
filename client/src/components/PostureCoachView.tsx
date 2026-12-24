@@ -18,6 +18,13 @@ import type { AiAnalysisResponse, UserSettings } from '../../../shared/types';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import {
+  DetectionThrottle,
+  describeCameraError,
+  loadVisionModels,
+  type VisionModels,
+} from '../vision/landmarkers';
+import {
+  PostureStabilizer,
   analyzeGuitarPosture,
   assignGuitarHands,
   type Landmark3D,
@@ -49,22 +56,6 @@ const POSE_UPPER_CONNECTIONS: [number, number][] = [
   [12, 14], [14, 16], // right arm
 ];
 
-const CDN_WASM_ROOT =
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
-const CDN_HAND_MODEL =
-  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-const CDN_POSE_MODEL =
-  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
-
-async function assetExists(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(url, { method: 'HEAD' });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
   frame,
   connected,
@@ -78,24 +69,10 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
 
-  // Loaded on-device MediaPipe instances
-  const handLandmarkerRef = useRef<{
-    detectForVideo: (
-      video: HTMLVideoElement,
-      timestampMs: number
-    ) => {
-      landmarks?: Landmark3D[][];
-      handednesses?: { categoryName: string; score: number }[][];
-    };
-    close?: () => void;
-  } | null>(null);
-  const poseLandmarkerRef = useRef<{
-    detectForVideo: (
-      video: HTMLVideoElement,
-      timestampMs: number
-    ) => { landmarks?: Landmark3D[][] };
-    close?: () => void;
-  } | null>(null);
+  const modelsRef = useRef<VisionModels | null>(null);
+  const stabilizerRef = useRef(new PostureStabilizer());
+  /** Растёт при каждом старте, стопе и уходе с экрана: устаревший запуск должен сам себя закрыть */
+  const runRef = useRef(0);
 
   const [cameraActive, setCameraActive] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -132,6 +109,12 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
   voiceHintsRef.current = voiceHints;
 
   const stopCamera = useCallback(() => {
+    runRef.current += 1;
+    stabilizerRef.current.reset();
+    emaScoreRef.current = 0;
+    window.speechSynthesis?.cancel();
+    setReport(null);
+    setSmoothedScore(0);
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -149,75 +132,10 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
   useEffect(() => {
     return () => {
       stopCamera();
-      handLandmarkerRef.current?.close?.();
-      poseLandmarkerRef.current?.close?.();
-      handLandmarkerRef.current = null;
-      poseLandmarkerRef.current = null;
+      modelsRef.current?.close();
+      modelsRef.current = null;
     };
   }, [stopCamera]);
-
-  const ensureModelsLoaded = useCallback(async () => {
-    if (handLandmarkerRef.current && poseLandmarkerRef.current) return;
-
-    setLoadingModels(true);
-    setLoadingStage('Загрузка локального ИИ-движка (WebAssembly)...');
-
-    const mp = await import('@mediapipe/tasks-vision');
-
-    // Prefer locally bundled models inside our Docker image (works offline in LAN!)
-    const hasLocalWasm = await assetExists('/mediapipe/wasm/vision_wasm_internal.wasm');
-    const hasLocalHand = await assetExists('/mediapipe/models/hand_landmarker.task');
-    const hasLocalPose = await assetExists('/mediapipe/models/pose_landmarker_lite.task');
-
-    const wasmRoot = hasLocalWasm ? '/mediapipe/wasm' : CDN_WASM_ROOT;
-    const handModelPath = hasLocalHand
-      ? '/mediapipe/models/hand_landmarker.task'
-      : CDN_HAND_MODEL;
-    const poseModelPath = hasLocalPose
-      ? '/mediapipe/models/pose_landmarker_lite.task'
-      : CDN_POSE_MODEL;
-
-    setRuntimeMode(hasLocalWasm && hasLocalHand ? 'local' : 'cdn');
-
-    const vision = await mp.FilesetResolver.forVisionTasks(wasmRoot);
-
-    setLoadingStage('Инициализация модели кистей (21 точка × 2 руки)...');
-    const createHand = async (delegate: 'GPU' | 'CPU') =>
-      mp.HandLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetPath: handModelPath, delegate },
-        runningMode: 'VIDEO',
-        numHands: 2,
-        minHandDetectionConfidence: 0.45,
-        minHandPresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      });
-
-    try {
-      handLandmarkerRef.current = await createHand('GPU');
-    } catch {
-      handLandmarkerRef.current = await createHand('CPU');
-    }
-
-    setLoadingStage('Инициализация модели осанки и плеч...');
-    const createPose = async (delegate: 'GPU' | 'CPU') =>
-      mp.PoseLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetPath: poseModelPath, delegate },
-        runningMode: 'VIDEO',
-        numPoses: 1,
-        minPoseDetectionConfidence: 0.45,
-        minPosePresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      });
-
-    try {
-      poseLandmarkerRef.current = await createPose('GPU');
-    } catch {
-      poseLandmarkerRef.current = await createPose('CPU');
-    }
-
-    setLoadingStage('');
-    setLoadingModels(false);
-  }, []);
 
   const startCamera = useCallback(
     async (deviceId?: string) => {
@@ -231,10 +149,24 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
         return;
       }
 
-      try {
-        await ensureModelsLoaded();
+      stopCamera();
+      const run = ++runRef.current;
+      const isStale = () => run !== runRef.current;
 
-        stopCamera();
+      try {
+        if (!modelsRef.current) {
+          setLoadingModels(true);
+          const models = await loadVisionModels({ withPose: true, onStage: setLoadingStage });
+          if (isStale()) {
+            models.close();
+            return;
+          }
+          modelsRef.current = models;
+          setRuntimeMode(models.runtimeMode);
+          setLoadingStage('');
+          setLoadingModels(false);
+        }
+
         const targetCam = deviceId ?? selectedCameraId;
         const stream = await navigator.mediaDevices.getUserMedia({
           video: targetCam
@@ -252,6 +184,10 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
           audio: false,
         });
 
+        if (isStale()) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         streamRef.current = stream;
 
         // Enumerate cameras once permission is granted
@@ -269,9 +205,11 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
         if (!video) return;
         video.srcObject = stream;
         await video.play();
+        if (isStale()) return;
         setCameraActive(true);
 
         let lastVideoTime = -1;
+        const throttle = new DetectionThrottle();
 
         const renderLoop = () => {
           rafRef.current = requestAnimationFrame(renderLoop);
@@ -279,7 +217,7 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
           const canvas = canvasRef.current;
           if (!v || !canvas || v.readyState < 2 || v.videoWidth === 0) return;
 
-          if (v.currentTime === lastVideoTime) return;
+          if (v.currentTime === lastVideoTime || !throttle.ready(performance.now())) return;
           lastVideoTime = v.currentTime;
 
           if (canvas.width !== v.videoWidth || canvas.height !== v.videoHeight) {
@@ -291,8 +229,10 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
           if (!ctx) return;
 
           const nowMs = performance.now();
-          const handRes = handLandmarkerRef.current?.detectForVideo(v, nowMs);
-          const poseRes = poseLandmarkerRef.current?.detectForVideo(v, nowMs);
+          const handRes = modelsRef.current?.hand.detectForVideo(v, nowMs);
+          const poseRes = modelsRef.current?.pose?.detectForVideo(v, nowMs);
+
+          throttle.done(nowMs, performance.now());
 
           const hands = (handRes?.landmarks ?? []) as Landmark3D[][];
           const handednesses = handRes?.handednesses ?? [];
@@ -304,15 +244,19 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
             settingsRef.current.leftHanded
           );
 
-          const analysis = analyzeGuitarPosture({
-            frettingHand: assigned.frettingHand,
+          const stabilizer = stabilizerRef.current;
+          const rawAnalysis = analyzeGuitarPosture({
+            frettingHand: stabilizer.smooth('hand', assigned.frettingHand),
             pickingHand: assigned.pickingHand,
-            poseLandmarks: pose,
+            poseLandmarks: stabilizer.smooth('pose', pose),
             guitarType: settingsRef.current.guitarType,
             leftHanded: settingsRef.current.leftHanded,
             audioFrame: frameRef.current,
             micConnected: connectedRef.current,
+            videoWidth: v.videoWidth,
+            videoHeight: v.videoHeight,
           });
+          const analysis = stabilizer.stabilize(rawAnalysis, nowMs);
 
           // Draw live biomechanical overlay on canvas
           ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -450,17 +394,14 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
 
         renderLoop();
       } catch (err) {
+        if (isStale()) return;
+        stopCamera();
         setLoadingModels(false);
         setLoadingStage('');
-        setCameraActive(false);
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Не удалось включить камеру или загрузить локальную модель распознавания рук.'
-        );
+        setError(describeCameraError(err));
       }
     },
-    [ensureModelsLoaded, selectedCameraId, stopCamera]
+    [selectedCameraId, stopCamera]
   );
 
   // Capture current frame as JPEG and ask user's Vision LLM for a detailed human-style teacher review
@@ -611,7 +552,7 @@ export const PostureCoachView: React.FC<PostureCoachViewProps> = ({
             />
             <canvas
               ref={canvasRef}
-              className="absolute inset-0 w-full h-full pointer-events-none"
+              className="absolute inset-0 w-full h-full object-cover pointer-events-none"
             />
 
             {!cameraActive && (

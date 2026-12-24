@@ -1,5 +1,5 @@
 import type { GuitarType, Lesson, NoteStep, ProgressStats } from '../../../shared/types';
-import { fretToNoteName, type FretPosition } from './musicTheory';
+import { fretToNoteName, type FretPosition, type TuningOffset } from './musicTheory';
 import type { PitchFrame } from './pitchEngine';
 
 export interface LiveMentorFeedback {
@@ -15,7 +15,7 @@ export interface LiveMentorFeedback {
 export function evaluateLiveMentorFeedback(params: {
   active: boolean;
   guitarType?: GuitarType;
-  semitoneOffset?: number;
+  semitoneOffset?: TuningOffset;
   frame: PitchFrame;
   targetStep: NoteStep | null;
   detectedPosition: FretPosition | null;
@@ -131,7 +131,9 @@ export function evaluateLiveMentorFeedback(params: {
   if (Math.abs(centsToTarget) >= 70 && Math.abs(centsToTarget) <= 135) {
     const dir = centsToTarget > 0 ? 'выше на 1 лад' : 'ниже на 1 лад';
     const fix =
-      centsToTarget > 0
+      targetStep.fret === 0
+        ? 'отпустите палец и дёрните открытую струну; если она уже открыта, проверьте строй в «Тюнере»'
+        : centsToTarget > 0
         ? `сдвиньте палец на 1 лад левее (на ${targetStep.fret}-й)`
         : `сдвиньте палец на 1 лад правее (на ${targetStep.fret}-й)`;
     return {

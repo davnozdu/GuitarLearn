@@ -36,7 +36,11 @@ export class LooperPlayer {
       ? Math.min(decoded.length, Math.max(Math.floor(sr * 0.5), Math.round(targetDurationSec * sr)))
       : decoded.length;
 
-    const trimmed = ctx.createBuffer(decoded.numberOfChannels, maxSamples, sr);
+    // Запись часто на доли секунды короче тактов: добиваем тишиной, иначе петля съезжает с ритма
+    const loopSamples = targetDurationSec
+      ? Math.max(maxSamples, Math.round(targetDurationSec * sr))
+      : maxSamples;
+    const trimmed = ctx.createBuffer(decoded.numberOfChannels, loopSamples, sr);
     const fadeSamples = Math.min(Math.floor(sr * 0.015), Math.floor(maxSamples / 8));
 
     for (let ch = 0; ch < decoded.numberOfChannels; ch++) {

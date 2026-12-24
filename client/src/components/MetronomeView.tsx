@@ -79,8 +79,7 @@ export const MetronomeView: React.FC<MetronomeViewProps> = ({
   const [rhythmHits, setRhythmHits] = useState<RhythmHit[]>([]);
 
   const tapTimesRef = useRef<number[]>([]);
-  const prevRmsRef = useRef<number>(0);
-  const lastOnsetMsRef = useRef<number>(0);
+  const lastOnsetIdRef = useRef(frame.onsetId);
   const hitIdRef = useRef<number>(0);
   const metroRef = useRef<PrecisionMetronome | null>(null);
 
@@ -138,33 +137,18 @@ export const MetronomeView: React.FC<MetronomeViewProps> = ({
 
   // Real-time pluck onset detection to evaluate rhythm precision against metronome beat!
   useEffect(() => {
-    const rms = frame.rms;
-    const prevRms = prevRmsRef.current;
-    prevRmsRef.current = rms;
-
+    if (frame.onsetId === lastOnsetIdRef.current) return;
+    lastOnsetIdRef.current = frame.onsetId;
     if (!running || !connected || !metroRef.current) return;
 
-    const now = frame.timestamp || performance.now();
-    const minInterval = Math.max(140, ((60 / bpm) * 1000) * 0.45);
-    const onsetThreshold = Math.max(settings.noiseGate * 1.45, 0.02);
-
-    // Detect sharp attack rise from guitar pluck / strum
-    if (
-      rms > onsetThreshold &&
-      rms > prevRms * 1.45 &&
-      now - lastOnsetMsRef.current > minInterval
-    ) {
-      lastOnsetMsRef.current = now;
-      const deltaMs = metroRef.current.getDeltaFromNearestBeatMs(now);
-      if (deltaMs !== null) {
-        const abs = Math.abs(deltaMs);
-        const grade: RhythmHit['grade'] =
-          abs <= 45 ? 'perfect' : abs <= 90 ? 'close' : 'off';
-        hitIdRef.current += 1;
-        setRhythmHits((prev) => [...prev.slice(-15), { deltaMs, grade, id: hitIdRef.current }]);
-      }
-    }
-  }, [frame, running, connected, bpm, settings.noiseGate]);
+    const deltaMs = metroRef.current.getDeltaFromNearestBeatMs(frame.timestamp);
+    if (deltaMs === null) return;
+    const abs = Math.abs(deltaMs);
+    const grade: RhythmHit['grade'] = abs <= 45 ? 'perfect' : abs <= 90 ? 'close' : 'off';
+    hitIdRef.current += 1;
+    const id = hitIdRef.current;
+    setRhythmHits((prev) => [...prev.slice(-15), { deltaMs, grade, id }]);
+  }, [frame.onsetId, frame.timestamp, running, connected]);
 
   const toggleRun = () => {
     if (running) {

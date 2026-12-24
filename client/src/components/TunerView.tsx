@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Volume2, CheckCircle2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, CheckCircle2, Volume2 } from 'lucide-react';
 import type { TuningPresetId } from '../../../shared/types';
+import { getStringsForOffset } from '../audio/musicTheory';
 import {
-  getStringsForOffset,
-  centsBetweenFrequencies,
-  type GuitarStringDef,
-} from '../audio/musicTheory';
+  describeTunerReading,
+  useTunerReading,
+  type TunerInstruction,
+} from '../audio/useTunerReading';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { playGuitarNote } from '../audio/synth';
 import type { SynthTimbre } from '../audio/instrumentPresets';
@@ -19,6 +20,7 @@ interface TunerViewProps {
   semitoneOffset?: number;
   tuningPreset?: TuningPresetId;
   tuningLabel?: string;
+  capoFret?: number;
   onOpenGuidedWizard?: () => void;
 }
 
@@ -31,6 +33,7 @@ export const TunerView: React.FC<TunerViewProps> = ({
   semitoneOffset = 0,
   tuningPreset = 'standard',
   tuningLabel = 'E–A–D–G–B–e (стандарт)',
+  capoFret = 0,
   onOpenGuidedWizard,
 }) => {
   const [lockedString, setLockedString] = useState<number | null>(null);
@@ -39,32 +42,14 @@ export const TunerView: React.FC<TunerViewProps> = ({
     [semitoneOffset, tuningPreset]
   );
 
-  const activeString: GuitarStringDef | null = useMemo(() => {
-    if (lockedString !== null) {
-      return strings.find((s) => s.stringNumber === lockedString) ?? null;
-    }
-    if (!frame.frequency) return null;
-    let closest = strings[0];
-    let minDiff = Infinity;
-    for (const s of strings) {
-      const diff = Math.abs(centsBetweenFrequencies(frame.frequency, s.frequency));
-      if (diff < minDiff) {
-        minDiff = diff;
-        closest = s;
-      }
-    }
-    return closest;
-  }, [lockedString, frame.frequency, strings]);
-
-  const centsOff = useMemo(() => {
-    if (!frame.frequency || !activeString) return null;
-    return Math.round(centsBetweenFrequencies(frame.frequency, activeString.frequency));
-  }, [frame.frequency, activeString]);
+  const reading = useTunerReading(frame, strings, lockedString);
+  const activeString = reading.string;
+  const centsOff = reading.cents;
+  const isInTune = reading.advice === 'ok';
+  const isOther = reading.advice === 'wrong-string';
+  const instruction = describeTunerReading(reading, connected);
 
   const clampedCents = centsOff === null ? 0 : Math.max(-50, Math.min(50, centsOff));
-  const isInTune = centsOff !== null && Math.abs(centsOff) <= 6;
-
-  // Needle angle (-65deg .. +65deg)
   const angle = (clampedCents / 50) * 62;
 
   return (
@@ -96,6 +81,13 @@ export const TunerView: React.FC<TunerViewProps> = ({
             )}
           </div>
         </div>
+
+        {capoFret > 0 && (
+          <p className="mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-200">
+            В настройках стоит каподастр на {capoFret}-м ладу. Наденьте его перед настройкой: без
+            каподастра струны придётся перетянуть, и они могут лопнуть.
+          </p>
+        )}
 
         {/* Semicircle gauge */}
         <div className="relative mx-auto max-w-md pt-2">
@@ -130,8 +122,12 @@ export const TunerView: React.FC<TunerViewProps> = ({
 
             {/* Animated needle */}
             <g
-              transform={`rotate(${centsOff === null ? 0 : angle} 160 160)`}
-              style={{ transition: 'transform 90ms ease-out' }}
+              opacity={reading.live && !isOther ? 1 : 0.45}
+              style={{
+                transform: `rotate(${angle}deg)`,
+                transformOrigin: '160px 160px',
+                transition: 'transform 180ms ease-out, opacity 300ms',
+              }}
             >
               <line
                 x1="160"
@@ -139,7 +135,7 @@ export const TunerView: React.FC<TunerViewProps> = ({
                 x2="160"
                 y2="46"
                 stroke={
-                  centsOff === null
+                  centsOff === null || isOther
                     ? '#475569'
                     : isInTune
                       ? '#10b981'
@@ -160,10 +156,12 @@ export const TunerView: React.FC<TunerViewProps> = ({
             </div>
             <div className="mt-1 text-sm text-slate-400">
               {activeString ? activeString.ruName : 'Дёрните любую струну'}
-              {frame.frequency ? ` • ${frame.frequency.toFixed(1)} Гц` : ''}
+              {reading.displayCents !== null && !isOther
+                ? ` • ${reading.displayCents > 0 ? '+' : ''}${reading.displayCents} центов`
+                : ''}
             </div>
 
-            <div className="mt-3 min-h-[32px] flex items-center justify-center">
+            <div className="mt-3 min-h-[84px] flex items-center justify-center">
               {!connected ? (
                 <button
                   onClick={onConnect}
@@ -171,23 +169,15 @@ export const TunerView: React.FC<TunerViewProps> = ({
                 >
                   Включить микрофон для настройки
                 </button>
-              ) : centsOff === null ? (
-                <span className="text-sm text-slate-400">Слушаю гитару...</span>
-              ) : isInTune ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-4 py-1 text-sm font-bold text-emerald-300 border border-emerald-500/40">
-                  <CheckCircle2 className="w-4 h-4" />
-                  Идеально настроено!
-                </span>
-              ) : centsOff < 0 ? (
-                <span className="rounded-full bg-amber-500/15 px-4 py-1 text-sm font-semibold text-amber-300 border border-amber-500/30">
-                  Ниже на {Math.abs(centsOff)} центов — подтяните колок ↑
-                </span>
               ) : (
-                <span className="rounded-full bg-rose-500/15 px-4 py-1 text-sm font-semibold text-rose-300 border border-rose-500/30">
-                  Выше на {centsOff} центов — слегка ослабьте колок ↓
-                </span>
+                <TunerAdviceBox instruction={instruction} live={reading.live} />
               )}
             </div>
+            {lockedString === null && connected && activeString && (
+              <p className="mt-2 text-xs text-slate-400">
+                Настраиваете другую струну? Нажмите на её карточку ниже, и тюнер будет слушать только её.
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -219,7 +209,7 @@ export const TunerView: React.FC<TunerViewProps> = ({
                 </span>
                 {isLocked && (
                   <span className="rounded bg-sky-500/30 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">
-                    LOCK
+                    Только эта
                   </span>
                 )}
               </div>
@@ -239,6 +229,35 @@ export const TunerView: React.FC<TunerViewProps> = ({
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+};
+
+export const TunerAdviceBox: React.FC<{ instruction: TunerInstruction; live: boolean }> = ({
+  instruction,
+  live,
+}) => {
+  const style = {
+    idle: 'border-slate-800 bg-slate-950/60 text-slate-300',
+    ok: 'border-emerald-500/50 bg-emerald-500/20 text-emerald-200',
+    tighten: 'border-amber-500/50 bg-amber-500/15 text-amber-200',
+    loosen: 'border-sky-500/50 bg-sky-500/15 text-sky-200',
+    other: 'border-slate-600 bg-slate-800/70 text-slate-200',
+  }[instruction.tone];
+  return (
+    <div
+      role="status"
+      className={`flex w-full items-center justify-center gap-3 rounded-2xl border px-4 py-3 text-left transition-opacity duration-300 ${style} ${
+        live || instruction.tone === 'idle' ? '' : 'opacity-70'
+      }`}
+    >
+      {instruction.tone === 'tighten' && <ArrowUp className="h-9 w-9 shrink-0" />}
+      {instruction.tone === 'loosen' && <ArrowDown className="h-9 w-9 shrink-0" />}
+      {instruction.tone === 'ok' && <CheckCircle2 className="h-9 w-9 shrink-0" />}
+      <div>
+        <div className="text-lg font-black leading-tight">{instruction.title}</div>
+        <div className="text-xs opacity-90">{instruction.detail}</div>
       </div>
     </div>
   );

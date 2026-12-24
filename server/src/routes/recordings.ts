@@ -50,6 +50,7 @@ export async function registerRecordingRoutes(
     const fields: Record<string, string> = {};
     let uploadedTempPath: string | null = null;
     let uploadedMime = 'audio/webm';
+    let truncated = false;
     const id = crypto.randomUUID();
 
     for await (const part of parts) {
@@ -70,6 +71,7 @@ export async function registerRecordingRoutes(
           ws.on('finish', resolve);
           ws.on('error', reject);
         });
+        truncated ||= part.file.truncated;
       } else {
         fields[part.fieldname] = String(part.value ?? '');
       }
@@ -77,6 +79,11 @@ export async function registerRecordingRoutes(
 
     if (!uploadedTempPath || !fs.existsSync(uploadedTempPath)) {
       return reply.code(400).send({ error: 'Audio file is required' });
+    }
+
+    if (truncated) {
+      fs.rmSync(uploadedTempPath, { force: true });
+      return reply.code(413).send({ error: 'Запись слишком большая (больше 30 МБ) и не сохранена.' });
     }
 
     let finalFilename = `${id}.m4a`;

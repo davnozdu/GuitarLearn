@@ -9,6 +9,13 @@ import {
 import type { UserSettings } from '../../../shared/types';
 import type { PitchFrame } from '../audio/pitchEngine';
 import {
+  DetectionThrottle,
+  describeCameraError,
+  loadVisionModels,
+  type VisionModels,
+} from '../vision/landmarkers';
+import {
+  PostureStabilizer,
   analyzeGuitarPosture,
   assignGuitarHands,
   type Landmark3D,
@@ -32,20 +39,6 @@ const HAND_CONNECTIONS: [number, number][] = [
   [0, 17],
 ];
 
-const CDN_WASM_ROOT =
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm';
-const CDN_HAND_MODEL =
-  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-
-async function assetOk(url: string): Promise<boolean> {
-  try {
-    const r = await fetch(url, { method: 'HEAD' });
-    return r.ok;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Compact real-time on-device Hand Monitor strip embedded directly inside Lessons & Chords
  * so the student gets automatic finger-grouping & thumb/arch corrections WHILE playing!
@@ -61,16 +54,7 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
-  const landmarkerRef = useRef<{
-    detectForVideo: (
-      video: HTMLVideoElement,
-      ts: number
-    ) => {
-      landmarks?: Landmark3D[][];
-      handednesses?: { categoryName: string; score: number }[][];
-    };
-    close?: () => void;
-  } | null>(null);
+  const modelsRef = useRef<VisionModels | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,8 +85,8 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
       if (videoRef.current) {
         videoRef.current.srcObject = null;
       }
-      landmarkerRef.current?.close?.();
-      landmarkerRef.current = null;
+      modelsRef.current?.close();
+      modelsRef.current = null;
     };
 
     const init = async () => {
@@ -112,31 +96,10 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Камера недоступна (нужен HTTPS).');
         }
-        const mp = await import('@mediapipe/tasks-vision');
-        const hasLocalWasm = await assetOk('/mediapipe/wasm/vision_wasm_internal.wasm');
-        const hasLocalHand = await assetOk('/mediapipe/models/hand_landmarker.task');
-        const vision = await mp.FilesetResolver.forVisionTasks(
-          hasLocalWasm ? '/mediapipe/wasm' : CDN_WASM_ROOT
-        );
-        const modelPath = hasLocalHand
-          ? '/mediapipe/models/hand_landmarker.task'
-          : CDN_HAND_MODEL;
-
-        const create = async (delegate: 'GPU' | 'CPU') =>
-          mp.HandLandmarker.createFromOptions(vision, {
-            baseOptions: { modelAssetPath: modelPath, delegate },
-            runningMode: 'VIDEO',
-            numHands: 2,
-            minHandDetectionConfidence: 0.45,
-            minHandPresenceConfidence: 0.45,
-            minTrackingConfidence: 0.45,
-          });
-
-        try {
-          landmarkerRef.current = await create('GPU');
-        } catch {
-          landmarkerRef.current = await create('CPU');
-        }
+        const models = await loadVisionModels({ withPose: false });
+        modelsRef.current = models;
+        const stabilizer = new PostureStabilizer();
+        const throttle = new DetectionThrottle();
 
         if (cancelled) {
           cleanup();
@@ -167,7 +130,7 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
           const video = videoRef.current;
           const canvas = canvasRef.current;
           if (!video || !canvas || video.readyState < 2 || video.videoWidth === 0) return;
-          if (video.currentTime === lastTime) return;
+          if (video.currentTime === lastTime || !throttle.ready(performance.now())) return;
           lastTime = video.currentTime;
 
           if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
@@ -178,7 +141,8 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
           if (!ctx) return;
 
           const nowMs = performance.now();
-          const res = landmarkerRef.current?.detectForVideo(video, nowMs);
+          const res = modelsRef.current?.hand.detectForVideo(video, nowMs);
+          throttle.done(nowMs, performance.now());
           const hands = (res?.landmarks ?? []) as Landmark3D[][];
           const assigned = assignGuitarHands(
             hands,
@@ -187,13 +151,15 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
           );
 
           const analysis = analyzeGuitarPosture({
-            frettingHand: assigned.frettingHand,
+            frettingHand: stabilizer.smooth('hand', assigned.frettingHand),
             pickingHand: assigned.pickingHand,
             poseLandmarks: null,
             guitarType: settingsRef.current.guitarType,
             leftHanded: settingsRef.current.leftHanded,
             audioFrame: frameRef.current,
             micConnected: micRef.current,
+            videoWidth: video.videoWidth,
+            videoHeight: video.videoHeight,
           });
 
           ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -228,14 +194,16 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
 
           if (nowMs - lastUiRef.current > 200) {
             lastUiRef.current = nowMs;
-            setReport(analysis);
+            setReport(stabilizer.stabilize(analysis, nowMs));
           }
         };
         loop();
       } catch (err) {
         if (!cancelled) {
+          cleanup();
           setLoading(false);
-          setError(err instanceof Error ? err.message : 'Ошибка запуска камеры');
+          setReport(null);
+          setError(describeCameraError(err));
         }
       }
     };
@@ -244,6 +212,8 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
     return () => {
       cancelled = true;
       cleanup();
+      setLoading(false);
+      setReport(null);
     };
   }, [enabled]);
 
@@ -277,7 +247,7 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
         />
         <canvas
           ref={canvasRef}
-          className="absolute inset-0 w-full h-full pointer-events-none"
+          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
         />
         {loading && (
           <div className="absolute inset-0 bg-slate-950/80 flex items-center justify-center">
@@ -303,7 +273,7 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
                 : loading
                   ? 'Запускаю автоконтроль рук на устройстве...'
                   : !report?.frettingHandDetected
-                    ? 'Автоконтроль рук: покажите левую руку на грифе'
+                    ? `Автоконтроль рук: покажите ${settings.leftHanded ? 'правую' : 'левую'} руку на грифе`
                     : allGood
                       ? `Руки стоят правильно! (${report.overallScore}%)`
                       : urgentCheck

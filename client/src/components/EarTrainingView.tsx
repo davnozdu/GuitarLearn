@@ -21,8 +21,10 @@ import {
   midiToNoteInfo,
   pickBestPositionForMidi,
 } from '../audio/musicTheory';
+import type { TuningOffset } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { getEffectiveTuning } from '../audio/effectiveTuning';
 import { playFretNote, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
 import { api } from '../api/client';
@@ -63,7 +65,7 @@ const TIERS: { id: EarTier; label: string; desc: string }[] = [
   },
 ];
 
-function buildCandidatePool(tier: EarTier, semitoneOffset: number): MysteryTarget[] {
+function buildCandidatePool(tier: EarTier, semitoneOffset: TuningOffset): MysteryTarget[] {
   const pool: MysteryTarget[] = [];
   const strings: (1 | 2 | 3 | 4 | 5 | 6)[] = [1, 2, 3, 4, 5, 6];
 
@@ -108,6 +110,7 @@ export const EarTrainingView: React.FC<EarTrainingViewProps> = ({
   onSessionSaved,
 }) => {
   const preset = INSTRUMENT_PRESETS[settings.guitarType];
+  const tuning = getEffectiveTuning(settings);
   const [tier, setTier] = useState<EarTier>('open');
   const [running, setRunning] = useState(false);
   const [questionIndex, setQuestionIndex] = useState(0);
@@ -129,8 +132,8 @@ export const EarTrainingView: React.FC<EarTrainingViewProps> = ({
   const nextTimerRef = useRef<number | null>(null);
 
   const pool = useMemo(
-    () => buildCandidatePool(tier, preset.tuningOffset),
-    [tier, preset.tuningOffset]
+    () => buildCandidatePool(tier, tuning),
+    [tier, tuning]
   );
 
   useEffect(() => {
@@ -143,12 +146,14 @@ export const EarTrainingView: React.FC<EarTrainingViewProps> = ({
 
   // Reset if instrument or tier changes
   useEffect(() => {
+    if (nextTimerRef.current !== null) window.clearTimeout(nextTimerRef.current);
+    nextTimerRef.current = null;
     setRunning(false);
     setTarget(null);
     setRoundFinished(false);
     setRevealed(false);
     setJustSolved(false);
-  }, [tier, settings.guitarType]);
+  }, [tier, tuning]);
 
   const playTargetSound = useCallback(
     (t: MysteryTarget | null) => {
@@ -158,10 +163,10 @@ export const EarTrainingView: React.FC<EarTrainingViewProps> = ({
         t.fret,
         settings.referenceVolume,
         preset.synthTimbre,
-        preset.tuningOffset
+        tuning
       );
     },
-    [settings.referenceVolume, preset.synthTimbre, preset.tuningOffset]
+    [settings.referenceVolume, preset.synthTimbre, tuning]
   );
 
   const startRound = () => {
@@ -319,9 +324,9 @@ export const EarTrainingView: React.FC<EarTrainingViewProps> = ({
       frame.midi,
       targetStepForBoard,
       preset.fretCount,
-      preset.tuningOffset
+      tuning
     );
-  }, [frame.midi, targetStepForBoard, preset.fretCount, preset.tuningOffset]);
+  }, [frame.midi, targetStepForBoard, preset.fretCount, tuning]);
 
   // Directional warmer/colder pitch cue
   const directionHint = useMemo(() => {
@@ -563,7 +568,7 @@ export const EarTrainingView: React.FC<EarTrainingViewProps> = ({
         showAllNotes={settings.showFretboardNotes}
         previewVolume={settings.referenceVolume}
         synthTimbre={preset.synthTimbre}
-        semitoneOffset={preset.tuningOffset}
+        semitoneOffset={tuning}
       />
 
       {running && target && revealed && !justSolved && (
@@ -572,7 +577,7 @@ export const EarTrainingView: React.FC<EarTrainingViewProps> = ({
           <strong>
             {target.string}-ю струну, {target.fret === 0 ? 'открытую' : `${target.fret}-й лад`}
           </strong>{' '}
-          ({fretToNoteName(target.string, target.fret, preset.tuningOffset)}).
+          ({fretToNoteName(target.string, target.fret, tuning)}).
         </div>
       )}
     </div>

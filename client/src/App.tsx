@@ -36,6 +36,7 @@ import { api } from './api/client';
 import { useAudioEngine } from './audio/useAudioEngine';
 import { INSTRUMENT_PRESETS } from './audio/instrumentPresets';
 import { TUNING_PRESETS } from './audio/musicTheory';
+import { getEffectiveTuning } from './audio/effectiveTuning';
 import { BUILTIN_LESSONS } from './data/curriculum';
 import { STARTER_SONGBOOK } from './data/songbook';
 import { BUILTIN_KARAOKE_SONGS } from './data/karaokeSongs';
@@ -145,6 +146,8 @@ function getSectionForTab(tab: TabId): SectionId {
   return 'settings';
 }
 
+const NO_BEST_BPM: Record<string, number> = {};
+
 export function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('journey');
@@ -165,6 +168,7 @@ export function App() {
       return false;
     }
   });
+  const settingsRequestRef = useRef(0);
   const pendingStartActionRef = useRef<(() => void) | null>(null);
   const lastLearnTabRef = useRef<TabId>('journey');
   const lastToolsTabRef = useRef<TabId>('tuner');
@@ -193,6 +197,7 @@ export function App() {
   }, []);
 
   const refreshData = useCallback(async () => {
+    const settingsRequest = settingsRequestRef.current;
     try {
       const [s, st, recs, songs, info, diary, kSongs] = await Promise.all([
         api.getSettings(),
@@ -203,7 +208,8 @@ export function App() {
         api.listDiary().catch(() => [] as DiaryEntry[]),
         api.listChordSongs().catch(() => [] as ChordSong[]),
       ]);
-      setSettings(s);
+      // Пока шёл запрос, настройки могли изменить: старый ответ не должен их вернуть назад
+      if (settingsRequest === settingsRequestRef.current) setSettings(s);
       setStats(st);
       setRecordings(recs);
       setCustomSongs(songs);
@@ -214,6 +220,11 @@ export function App() {
       console.error('Failed to load initial data from server:', err);
     }
   }, []);
+
+  // Движок обновляет App 30–40 раз в секунду: колбэки детей должны сохранять ссылку
+  const refreshInBackground = useCallback(() => void refreshData(), [refreshData]);
+  const startAudio = audio.start;
+  const connectAudio = useCallback(() => void startAudio(), [startAudio]);
 
   useEffect(() => {
     api
@@ -240,10 +251,24 @@ export function App() {
   }, [audio]);
 
   const handleUpdateSettings = useCallback(async (patch: Partial<UserSettings>) => {
+    const request = ++settingsRequestRef.current;
+    if (
+      patch.tuningPreset !== undefined ||
+      patch.capoFret !== undefined ||
+      patch.guitarType !== undefined
+    ) {
+      // Строй изменился: прежняя настройка струн больше не подходит
+      setIsGuitarTuned(false);
+      try {
+        sessionStorage.removeItem('guitarlearn_tuned');
+      } catch {
+        // ignore
+      }
+    }
     setSettings((prev) => ({ ...prev, ...patch }));
     try {
       const saved = await api.saveSettings(patch);
-      setSettings(saved);
+      if (request === settingsRequestRef.current) setSettings(saved);
     } catch (err) {
       console.error('Failed to persist settings:', err);
     }
@@ -252,12 +277,6 @@ export function App() {
   const handleSelectGuitarType = useCallback(
     async (guitarType: GuitarType) => {
       const presetPatch = INSTRUMENT_PRESETS[guitarType].settingsPatch;
-      setIsGuitarTuned(false);
-      try {
-        sessionStorage.removeItem('guitarlearn_tuned');
-      } catch {
-        // ignore
-      }
       await handleUpdateSettings(presetPatch);
     },
     [handleUpdateSettings]
@@ -265,7 +284,7 @@ export function App() {
 
   const activePreset = INSTRUMENT_PRESETS[settings.guitarType];
   const activeTuningMeta = TUNING_PRESETS[settings.tuningPreset || 'standard'] ?? TUNING_PRESETS.standard;
-  const effectiveOffset = activePreset.tuningOffset + (settings.capoFret || 0) + activeTuningMeta.uniformShift;
+  const effectiveOffset = getEffectiveTuning(settings);
   const effectiveTuningLabel = [
     settings.tuningPreset && settings.tuningPreset !== 'standard'
       ? activeTuningMeta.shortLabel
@@ -474,7 +493,7 @@ export function App() {
           selectedDeviceId={audio.selectedDeviceId}
           frame={audio.frame}
           settings={settings}
-          onConnect={() => void audio.start()}
+          onConnect={connectAudio}
           onDisconnect={audio.stop}
           onSelectDevice={(id) => void audio.switchDevice(id)}
           onSelectGuitarType={(gt) => void handleSelectGuitarType(gt)}
@@ -506,10 +525,10 @@ export function App() {
             connected={audio.connected}
             isRecording={audio.isRecording}
             settings={settings}
-            onConnect={() => void audio.start()}
+            onConnect={connectAudio}
             onStartRecording={audio.startRecording}
             onStopRecording={audio.stopRecording}
-            onSessionSaved={() => void refreshData()}
+            onSessionSaved={refreshInBackground}
             onNavigateTab={(t) => navigateToTab(t)}
             onBeforeStart={handleBeforeStartPractice}
             onUpdateSettings={handleUpdateSettings}
@@ -521,19 +540,19 @@ export function App() {
             frame={audio.frame}
             connected={audio.connected}
             settings={settings}
-            onConnect={() => void audio.start()}
-            onSessionSaved={() => void refreshData()}
+            onConnect={connectAudio}
+            onSessionSaved={refreshInBackground}
           />
         )}
 
         {activeTab === 'speed' && (
           <SpeedTrainerView
-            bestBpmByLesson={stats?.bestBpmByLesson ?? {}}
+            bestBpmByLesson={stats?.bestBpmByLesson ?? NO_BEST_BPM}
             frame={audio.frame}
             connected={audio.connected}
             settings={settings}
-            onConnect={() => void audio.start()}
-            onSessionSaved={() => void refreshData()}
+            onConnect={connectAudio}
+            onSessionSaved={refreshInBackground}
             onBeforeStart={handleBeforeStartPractice}
           />
         )}
@@ -543,8 +562,8 @@ export function App() {
             frame={audio.frame}
             connected={audio.connected}
             settings={settings}
-            onConnect={() => void audio.start()}
-            onSessionSaved={() => void refreshData()}
+            onConnect={connectAudio}
+            onSessionSaved={refreshInBackground}
           />
         )}
 
@@ -553,8 +572,8 @@ export function App() {
             frame={audio.frame}
             connected={audio.connected}
             settings={settings}
-            onConnect={() => void audio.start()}
-            onSessionSaved={() => void refreshData()}
+            onConnect={connectAudio}
+            onSessionSaved={refreshInBackground}
           />
         )}
 
@@ -563,8 +582,8 @@ export function App() {
             frame={audio.frame}
             connected={audio.connected}
             settings={settings}
-            onConnect={() => void audio.start()}
-            onSessionSaved={() => void refreshData()}
+            onConnect={connectAudio}
+            onSessionSaved={refreshInBackground}
           />
         )}
 
@@ -573,7 +592,7 @@ export function App() {
             frame={audio.frame}
             connected={audio.connected}
             settings={settings}
-            onConnect={() => void audio.start()}
+            onConnect={connectAudio}
             onUpdateSettings={handleUpdateSettings}
           />
         )}
@@ -582,12 +601,13 @@ export function App() {
           <TunerView
             frame={audio.frame}
             connected={audio.connected}
-            onConnect={() => void audio.start()}
+            onConnect={connectAudio}
             referenceVolume={settings.referenceVolume}
             synthTimbre={activePreset.synthTimbre}
             semitoneOffset={activePreset.tuningOffset + (settings.capoFret || 0)}
             tuningPreset={settings.tuningPreset || 'standard'}
             tuningLabel={effectiveTuningLabel}
+            capoFret={settings.capoFret || 0}
             onOpenGuidedWizard={handleOpenTuneWizard}
           />
         )}
@@ -598,10 +618,10 @@ export function App() {
             connected={audio.connected}
             isRecording={audio.isRecording}
             settings={settings}
-            onConnect={() => void audio.start()}
+            onConnect={connectAudio}
             onStartRecording={audio.startRecording}
             onStopRecording={audio.stopRecording}
-            onRecordingSaved={() => void refreshData()}
+            onRecordingSaved={refreshInBackground}
           />
         )}
 
@@ -610,7 +630,7 @@ export function App() {
             frame={audio.frame}
             connected={audio.connected}
             settings={settings}
-            onConnectMic={() => void audio.start()}
+            onConnectMic={connectAudio}
           />
         )}
 
@@ -621,8 +641,8 @@ export function App() {
             connected={audio.connected}
             settings={settings}
             effectiveOffset={effectiveOffset}
-            onConnect={() => void audio.start()}
-            onSongsChanged={() => void refreshData()}
+            onConnect={connectAudio}
+            onSongsChanged={refreshInBackground}
           />
         )}
 
@@ -632,7 +652,7 @@ export function App() {
             customSongs={customSongs}
             completedLessonIds={stats?.completedLessonIds ?? []}
             settings={settings}
-            onSongsChanged={() => void refreshData()}
+            onSongsChanged={refreshInBackground}
             onPracticeLesson={handleOpenCustomLesson}
           />
         )}
@@ -644,7 +664,7 @@ export function App() {
             diaryEntries={diaryEntries}
             settings={settings}
             onUpdateSettings={handleUpdateSettings}
-            onRefresh={() => void refreshData()}
+            onRefresh={refreshInBackground}
           />
         )}
 
@@ -706,7 +726,8 @@ export function App() {
         semitoneOffset={activePreset.tuningOffset + (settings.capoFret || 0)}
         tuningPreset={settings.tuningPreset || 'standard'}
         tuningLabel={effectiveTuningLabel}
-        onConnect={() => void audio.start()}
+        capoFret={settings.capoFret || 0}
+        onConnect={connectAudio}
         onComplete={markTunedAndResume}
         onSkip={markTunedAndResume}
         onClose={() => {

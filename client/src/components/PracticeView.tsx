@@ -61,6 +61,8 @@ import {
   speakStepInstruction,
   stopVoiceCoach,
 } from '../audio/voiceCoach';
+import { MissDetector, NoteGate, silenceFrame } from '../audio/noteGate';
+import { getEffectiveTuning } from '../audio/effectiveTuning';
 import { playFretNote, playSuccessPing } from '../audio/synth';
 import {
   DRUM_PATTERNS,
@@ -141,8 +143,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     initialLessonId || lessons[0]?.id || ''
   );
 
+  // Открыть запрошенный урок один раз: список уроков пересоздаётся после каждого сохранения,
+  // и повторное применение возвращало бы ученика к старому уроку
+  const appliedInitialIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (initialLessonId && lessons.some((l) => l.id === initialLessonId)) {
+    if (!initialLessonId || appliedInitialIdRef.current === initialLessonId) return;
+    if (lessons.some((l) => l.id === initialLessonId)) {
+      appliedInitialIdRef.current = initialLessonId;
       setSelectedLessonId(initialLessonId);
     }
   }, [initialLessonId, lessons]);
@@ -153,6 +160,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   );
 
   const preset = INSTRUMENT_PRESETS[settings.guitarType];
+  const tuning = getEffectiveTuning(settings);
 
   const filteredLessons = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -231,13 +239,21 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const metricsRef = useRef<Map<string, RunningNoteMetric>>(new Map());
   const cleanHitsRef = useRef<number>(0);
   const wrongSamplesRef = useRef<number>(0);
-  const lastWrongMarkRef = useRef<number>(0);
+  const noteGateRef = useRef(new NoteGate());
+  const missDetectorRef = useRef(new MissDetector());
+  const comboRef = useRef(0);
+  /** «Записать дубль» нажали, но микрофон ещё подключается */
+  const recordWhenConnectedRef = useRef(false);
+  const isRecordingRef = useRef(isRecording);
+  isRecordingRef.current = isRecording;
+  const stopRecordingRef = useRef(onStopRecording);
+  stopRecordingRef.current = onStopRecording;
   const previewTimerRef = useRef<number | null>(null);
   const previewRunningRef = useRef<boolean>(false);
   const effectiveBpmRef = useRef<number>(lesson?.bpm ?? settings.defaultBpm);
   const refVolRef = useRef<number>(settings.referenceVolume);
   const timbreRef = useRef(preset.synthTimbre);
-  const offsetRef = useRef(preset.tuningOffset);
+  const offsetRef = useRef(tuning);
 
   useEffect(() => {
     if (lesson) {
@@ -258,7 +274,12 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       setFinishedSummary(null);
       setSessionAiReport(null);
       setSessionAiError(null);
+      recordWhenConnectedRef.current = false;
     }
+    // Незаконченный дубль прошлого урока не сохраняем
+    return () => {
+      if (isRecordingRef.current) void stopRecordingRef.current();
+    };
   }, [lesson?.id]);
 
   useEffect(() => {
@@ -296,13 +317,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   effectiveBpmRef.current = effectiveBpm;
   refVolRef.current = settings.referenceVolume;
   timbreRef.current = preset.synthTimbre;
-  offsetRef.current = preset.tuningOffset;
+  offsetRef.current = tuning;
   backingEnabledRef.current = backingBandEnabled;
   backingVolumeRef.current = settings.metronomeVolume;
 
   const backingProgression = useMemo(
-    () => detectBackingProgressionForLesson(lesson?.steps ?? [], preset.tuningOffset),
-    [lesson?.steps, preset.tuningOffset]
+    () => detectBackingProgressionForLesson(lesson?.steps ?? [], tuning),
+    [lesson?.steps, tuning]
   );
   const backingProgressionRef = useRef(backingProgression);
   backingProgressionRef.current = backingProgression;
@@ -345,7 +366,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   }, [active, voiceGuideEnabled]);
 
   const targetMidi = currentStep
-    ? fretToMidi(currentStep.string, currentStep.fret, preset.tuningOffset)
+    ? fretToMidi(currentStep.string, currentStep.fret, tuning)
     : null;
   const targetFreq = targetMidi !== null ? midiToFrequency(targetMidi) : null;
 
@@ -361,40 +382,47 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       frame.midi,
       currentStep,
       visibleFretCount,
-      preset.tuningOffset
+      tuning
     );
-  }, [frame.midi, currentStep, visibleFretCount, preset.tuningOffset]);
+  }, [frame.midi, currentStep, visibleFretCount, tuning]);
 
   const centsToTarget = useMemo(() => {
     if (!frame.frequency || !targetFreq) return null;
     return Math.round(centsBetweenFrequencies(frame.frequency, targetFreq));
   }, [frame.frequency, targetFreq]);
 
-  const isTargetMatchedNow =
-    active &&
-    currentStep !== null &&
+  const isPitchMatched =
     centsToTarget !== null &&
     Math.abs(centsToTarget) <= settings.toleranceCents &&
     frame.clarity >= settings.minClarity;
+  const isTargetMatchedNow =
+    active &&
+    targetMidi !== null &&
+    (noteGateRef.current.isEcho(frame)
+      ? isPitchMatched && noteGateRef.current.allowsLegato(targetMidi, frame.timestamp)
+      : isPitchMatched || frame.struckMidi === targetMidi);
+  // Эхо прошлой ноты не показываем как «другую струну»
+  const mentorFrame =
+    active && !isTargetMatchedNow && noteGateRef.current.isEcho(frame) ? silenceFrame(frame) : frame;
 
   const liveMentor = useMemo(
     () =>
       evaluateLiveMentorFeedback({
         active,
         guitarType: settings.guitarType,
-        semitoneOffset: preset.tuningOffset,
-        frame,
+        semitoneOffset: tuning,
+        frame: mentorFrame,
         targetStep: currentStep,
-        detectedPosition,
-        centsToTarget,
+        detectedPosition: mentorFrame.midi === null ? null : detectedPosition,
+        centsToTarget: mentorFrame.frequency === null ? null : centsToTarget,
         isMatched: isTargetMatchedNow,
         toleranceCents: settings.toleranceCents,
       }),
     [
       active,
       settings.guitarType,
-      preset.tuningOffset,
-      frame,
+      tuning,
+      mentorFrame,
       currentStep,
       detectedPosition,
       centsToTarget,
@@ -514,7 +542,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     } catch (err) {
       console.error('Failed to save session:', err);
     }
-  }, [lesson, effectiveBpm, mode, isRecording, onStopRecording, onSessionSaved]);
+  }, [lesson, effectiveBpm, mode, isRecording, onStopRecording, onSessionSaved, memoryStage]);
 
   // Start / Stop GrooveBackingPlayer ONLY when active or mode changes (zero glitches when changing speed live!)
   useEffect(() => {
@@ -569,6 +597,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     if (!active || !lesson || !currentStep || !targetFreq) return;
     const now = frame.timestamp || performance.now();
     if (now < cooldownUntilRef.current) return;
+    if (noteGateRef.current.isRinging(frame)) return;
 
     const noteKey = `${currentStep.string}:${currentStep.fret}`;
     const getOrCreateMetric = () => {
@@ -580,7 +609,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           noteName: fretToNoteName(
             currentStep.string,
             currentStep.fret,
-            preset.tuningOffset
+            tuning
           ),
           hits: 0,
           misses: 0,
@@ -593,11 +622,15 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       return m;
     };
 
-    if (isTargetMatchedNow && centsToTarget !== null) {
+    if (isTargetMatchedNow) {
+      missDetectorRef.current.push(false, now);
       const metric = getOrCreateMetric();
-      metric.centsSum += Math.abs(centsToTarget);
-      metric.claritySum += frame.clarity;
-      metric.samples += 1;
+      // Среди звенящих струн точность в центах и чистоту измерить нельзя
+      if (isPitchMatched && centsToTarget !== null) {
+        metric.centsSum += Math.abs(centsToTarget);
+        metric.claritySum += frame.clarity;
+        metric.samples += 1;
+      }
 
       if (holdStartRef.current === null) {
         holdStartRef.current = now;
@@ -610,21 +643,24 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         metric.hits += 1;
         cleanHitsRef.current += 1;
         consecutiveMissesOnStepRef.current = 0;
-        setComboCount((c) => {
-          const next = c + 1;
-          setBestComboInTake((b) => Math.max(b, next));
-          // Adaptive Tempo recovery: after 6 clean hits in a row, gently restore previous speed!
-          if (adaptiveTempoEnabled && preSlowdownScaleRef.current !== null && next >= 6) {
-            const restored = preSlowdownScaleRef.current;
-            preSlowdownScaleRef.current = null;
-            setSpeedScale(restored);
-            setAdaptiveNotice(
-              `Отличная серия (6 чисто подряд)! Темп возвращён обратно на ${Math.round(restored * 100)}% 🚀`
-            );
-            window.setTimeout(() => setAdaptiveNotice(null), 4000);
-          }
-          return next;
-        });
+        const combo = (comboRef.current += 1);
+        setComboCount(combo);
+        setBestComboInTake((b) => Math.max(b, combo));
+        // Adaptive Tempo recovery: after 6 clean hits in a row, gently restore previous speed!
+        if (adaptiveTempoEnabled && preSlowdownScaleRef.current !== null && combo >= 6) {
+          const restored = preSlowdownScaleRef.current;
+          preSlowdownScaleRef.current = null;
+          setSpeedScale(restored);
+          setAdaptiveNotice(
+            `Отличная серия (6 чисто подряд)! Темп возвращён обратно на ${Math.round(restored * 100)}% 🚀`
+          );
+          window.setTimeout(() => setAdaptiveNotice(null), 4000);
+        }
+        noteGateRef.current.hit(
+          fretToMidi(currentStep.string, currentStep.fret, tuning),
+          frame.onsetId,
+          now
+        );
         holdStartRef.current = null;
         setHoldProgress(0);
         setHitFlashKey((k) => k + 1);
@@ -646,11 +682,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             void finishLesson();
           }
         } else {
-          const nextStepItem = lesson.steps[nextIdx];
-          const sameNote =
-            nextStepItem.string === currentStep.string &&
-            nextStepItem.fret === currentStep.fret;
-          cooldownUntilRef.current = now + (sameNote ? 360 : 140);
+          cooldownUntilRef.current = now + 90;
           setStepIndex(nextIdx);
         }
       }
@@ -659,12 +691,15 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       setHoldProgress(0);
 
       if (
-        frame.active &&
-        (frame.midi !== null || frame.buzzing) &&
-        now - lastWrongMarkRef.current > 700
+        missDetectorRef.current.push(
+          !noteGateRef.current.isEcho(frame) &&
+            frame.active &&
+            (frame.midi !== null || frame.buzzing),
+          now
+        )
       ) {
-        lastWrongMarkRef.current = now;
         wrongSamplesRef.current += 1;
+        comboRef.current = 0;
         setComboCount(0);
         consecutiveMissesOnStepRef.current += 1;
         if (
@@ -698,6 +733,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     targetFreq,
     frame,
     isTargetMatchedNow,
+    isPitchMatched,
     centsToTarget,
     settings.holdDurationMs,
     settings.referenceVolume,
@@ -729,6 +765,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     sessionStartRef.current = performance.now();
     setStepIndex(loopEnabled ? loopStart : 0);
     setHoldProgress(0);
+    comboRef.current = 0;
+    noteGateRef.current.reset();
+    missDetectorRef.current.reset();
     setComboCount(0);
     setBestComboInTake(0);
     setAdaptiveNotice(null);
@@ -739,14 +778,18 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     setSessionAiError(null);
     setActive(true);
 
-    if (recordTakeEnabled && connected && !isRecording) {
-      try {
-        onStartRecording();
-      } catch {
-        // ignore
-      }
-    }
+    recordWhenConnectedRef.current = recordTakeEnabled;
   };
+
+  useEffect(() => {
+    if (!active || !connected || isRecording || !recordWhenConnectedRef.current) return;
+    recordWhenConnectedRef.current = false;
+    try {
+      onStartRecording();
+    } catch (err) {
+      console.error('Failed to start recording:', err);
+    }
+  }, [active, connected, isRecording, onStartRecording]);
 
   const startPractice = () => {
     if (onBeforeStart) {
@@ -857,7 +900,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       st.fret,
       settings.referenceVolume,
       preset.synthTimbre,
-      preset.tuningOffset
+      tuning
     );
     if (!active) setStepIndex(idx);
   };
@@ -985,7 +1028,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                 stepIndex={stepIndex}
                 active={active || isPreviewPlaying}
                 isMatched={isTargetMatchedNow}
-                semitoneOffset={preset.tuningOffset}
+                semitoneOffset={tuning}
                 hintOpacity={effectiveHintOpacity}
                 hideHints={effectiveHideGuide}
                 onSelectStep={handleSelectTabStep}
@@ -998,7 +1041,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               active={active || isPreviewPlaying}
               isMatched={isTargetMatchedNow}
               holdProgress={holdProgress}
-              semitoneOffset={preset.tuningOffset}
+              semitoneOffset={tuning}
               loopRange={loopEnabled ? [loopStart, loopEnd] : null}
               hintOpacity={effectiveHintOpacity}
               hideHints={effectiveHideGuide}
@@ -1022,7 +1065,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               showAllNotes={settings.showFretboardNotes}
               previewVolume={settings.referenceVolume}
               synthTimbre={preset.synthTimbre}
-              semitoneOffset={preset.tuningOffset}
+              semitoneOffset={tuning}
               hintOpacity={effectiveHintOpacity}
               hideGuide={effectiveHideGuide}
             />
@@ -1633,7 +1676,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                     Сейчас нажать
                   </div>
                   <div className="text-xs font-bold text-white truncate">
-                    {describeStepShort(currentStep, preset.tuningOffset)}
+                    {describeStepShort(currentStep, tuning)}
                   </div>
                 </div>
               </div>
@@ -1652,7 +1695,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                       Далее (+1)
                     </div>
                     <div className="text-xs font-semibold text-slate-100 truncate">
-                      {describeStepShort(upcomingSteps[0], preset.tuningOffset)}
+                      {describeStepShort(upcomingSteps[0], tuning)}
                     </div>
                   </div>
                 </div>
@@ -1676,7 +1719,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                       Потом (+2)
                     </div>
                     <div className="text-xs text-slate-300 truncate">
-                      {describeStepShort(upcomingSteps[1], preset.tuningOffset)}
+                      {describeStepShort(upcomingSteps[1], tuning)}
                     </div>
                   </div>
                 </div>
@@ -1695,7 +1738,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               stepIndex={stepIndex}
               active={active || isPreviewPlaying}
               isMatched={isTargetMatchedNow}
-              semitoneOffset={preset.tuningOffset}
+              semitoneOffset={tuning}
               hintOpacity={effectiveHintOpacity}
               hideHints={effectiveHideGuide}
               onSelectStep={handleSelectTabStep}
@@ -1710,7 +1753,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               active={active || isPreviewPlaying}
               isMatched={isTargetMatchedNow}
               holdProgress={holdProgress}
-              semitoneOffset={preset.tuningOffset}
+              semitoneOffset={tuning}
               loopRange={loopEnabled ? [loopStart, loopEnd] : null}
               hintOpacity={effectiveHintOpacity}
               hideHints={effectiveHideGuide}
@@ -1737,7 +1780,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             showAllNotes={settings.showFretboardNotes}
             previewVolume={settings.referenceVolume}
             synthTimbre={preset.synthTimbre}
-            semitoneOffset={preset.tuningOffset}
+            semitoneOffset={tuning}
             hintOpacity={effectiveHintOpacity}
             hideGuide={effectiveHideGuide}
           />
@@ -1776,7 +1819,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                         st.fret,
                         settings.referenceVolume,
                         preset.synthTimbre,
-                        preset.tuningOffset
+                        tuning
                       );
                       if (!active) setStepIndex(idx);
                     }}
@@ -1791,7 +1834,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                     }`}
                   >
                     <div className="text-[11px] font-bold">
-                      {fretToNoteName(st.string, st.fret, preset.tuningOffset)}
+                      {fretToNoteName(st.string, st.fret, tuning)}
                     </div>
                     <div className="text-[10px] opacity-75">
                       S{st.string}•L{st.fret}

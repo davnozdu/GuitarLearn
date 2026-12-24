@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
   Trash2,
@@ -28,6 +28,7 @@ import type {
 } from '../../../shared/types';
 import { FINGER_INFO, fretToNoteName } from '../audio/musicTheory';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { getEffectiveTuning } from '../audio/effectiveTuning';
 import { playFretNote } from '../audio/synth';
 import {
   transcribeAudioWithSpotifyAI,
@@ -91,20 +92,30 @@ export const SongsView: React.FC<SongsViewProps> = ({
   };
 
   const preset = INSTRUMENT_PRESETS[settings.guitarType];
-  const handlePreview = () => {
-    const beatMs = Math.round((60 / Math.max(40, bpm)) * 1000);
-    steps.slice(0, 24).forEach((st, idx) => {
-      window.setTimeout(() => {
-        playFretNote(
-          st.string,
-          st.fret,
-          settings.referenceVolume,
-          preset.synthTimbre,
-          preset.tuningOffset
-        );
-      }, idx * beatMs);
-    });
+  const tuning = getEffectiveTuning(settings);
+  const previewTimersRef = useRef<number[]>([]);
+  const stopPreview = () => {
+    previewTimersRef.current.forEach((t) => window.clearTimeout(t));
+    previewTimersRef.current = [];
   };
+  useEffect(() => stopPreview, []);
+
+  /** Прослушать первые 24 ноты в их ритме; повторный запуск обрывает предыдущий */
+  const previewSteps = (list: NoteStep[], tempo: number) => {
+    stopPreview();
+    const beatMs = 60_000 / Math.max(40, tempo);
+    let at = 0;
+    for (const st of list.slice(0, 24)) {
+      previewTimersRef.current.push(
+        window.setTimeout(
+          () => playFretNote(st.string, st.fret, settings.referenceVolume, preset.synthTimbre, tuning),
+          at
+        )
+      );
+      at += beatMs * (st.beats && st.beats > 0 ? st.beats : 1);
+    }
+  };
+  const handlePreview = () => previewSteps(steps, bpm);
 
   const handleSave = async () => {
     if (!title.trim() || steps.length === 0) {
@@ -285,7 +296,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
     setNotice(null);
     try {
       const res = await transcribeAudioWithSpotifyAI(file, {
-        semitoneOffset: preset.tuningOffset + (settings.capoFret || 0),
+        semitoneOffset: tuning,
         maxNotes: 96,
         onProgress: (pct, stage) => {
           setSpotifyPct(pct);
@@ -374,8 +385,12 @@ export const SongsView: React.FC<SongsViewProps> = ({
   };
 
   const handleDelete = async (id: string) => {
-    await api.deleteCustomSong(id);
-    onSongsChanged();
+    try {
+      await api.deleteCustomSong(id);
+      onSongsChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось удалить песню.');
+    }
   };
 
   const handleGenerateAiSong = async (customPrompt?: string) => {
@@ -817,20 +832,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    const beatMs = Math.round((60 / Math.max(45, spotifyResult.data.estimatedBpm)) * 1000);
-                    spotifyResult.data.guitarSteps.slice(0, 24).forEach((st, idx) => {
-                      window.setTimeout(() => {
-                        playFretNote(
-                          st.string,
-                          st.fret,
-                          settings.referenceVolume,
-                          preset.synthTimbre,
-                          preset.tuningOffset
-                        );
-                      }, idx * beatMs);
-                    });
-                  }}
+                  onClick={() => previewSteps(spotifyResult.data.guitarSteps, spotifyResult.data.estimatedBpm)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"
                 >
                   <Volume2 className="w-3.5 h-3.5 text-sky-400" />
@@ -936,7 +938,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
                   key={i}
                   className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-200"
                 >
-                  <strong>{fretToNoteName(st.string, st.fret, preset.tuningOffset)}</strong>{' '}
+                  <strong>{fretToNoteName(st.string, st.fret, tuning)}</strong>{' '}
                   <span className="text-amber-300 font-mono">S{st.string}•L{st.fret}</span>
                 </span>
               ))}
@@ -957,20 +959,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    const beatMs = Math.round((60 / Math.max(40, textNotesBpm)) * 1000);
-                    convertedSteps.slice(0, 24).forEach((st, idx) => {
-                      window.setTimeout(() => {
-                        playFretNote(
-                          st.string,
-                          st.fret,
-                          settings.referenceVolume,
-                          preset.synthTimbre,
-                          preset.tuningOffset
-                        );
-                      }, idx * beatMs);
-                    });
-                  }}
+                  onClick={() => previewSteps(convertedSteps, textNotesBpm)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 cursor-pointer"
                 >
                   <Volume2 className="w-3.5 h-3.5 text-sky-400" />
@@ -1064,7 +1053,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
           onFretClick={handleFretClick}
           previewVolume={settings.referenceVolume}
           synthTimbre={preset.synthTimbre}
-          semitoneOffset={preset.tuningOffset}
+          semitoneOffset={tuning}
         />
 
         <div className="flex flex-wrap items-center gap-1.5 min-h-[38px] rounded-xl border border-slate-800 bg-slate-950/70 p-2">
@@ -1081,7 +1070,7 @@ export const SongsView: React.FC<SongsViewProps> = ({
                 className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:border-rose-500/50 hover:text-rose-300 cursor-pointer"
                 title="Нажмите, чтобы удалить ноту"
               >
-                {idx + 1}. <strong>{fretToNoteName(st.string, st.fret, preset.tuningOffset)}</strong> (S{st.string}•L{st.fret})
+                {idx + 1}. <strong>{fretToNoteName(st.string, st.fret, tuning)}</strong> (S{st.string}•L{st.fret})
               </button>
             ))
           )}

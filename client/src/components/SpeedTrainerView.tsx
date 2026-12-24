@@ -24,6 +24,8 @@ import {
 import type { PitchFrame } from '../audio/pitchEngine';
 import { evaluateLiveMentorFeedback } from '../audio/mentorEngine';
 import { INSTRUMENT_PRESETS, getRightHandHint } from '../audio/instrumentPresets';
+import { MissDetector, NoteGate, silenceFrame } from '../audio/noteGate';
+import { getEffectiveTuning } from '../audio/effectiveTuning';
 import { playSuccessPing } from '../audio/synth';
 import {
   DRUM_PATTERNS,
@@ -88,7 +90,10 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
   const cycleCentsSumRef = useRef<number>(0);
   const cycleSamplesRef = useRef<number>(0);
   const timingDeltasRef = useRef<number[]>([]);
-  const lastWrongMarkRef = useRef<number>(0);
+  const noteGateRef = useRef(new NoteGate());
+  const missDetectorRef = useRef(new MissDetector());
+  const bestBpmRef = useRef(bestBpmByLesson);
+  bestBpmRef.current = bestBpmByLesson;
   const problemMapRef = useRef<Map<string, NoteAttemptStat>>(new Map());
   const groovePlayerRef = useRef<GrooveBackingPlayer | null>(null);
 
@@ -109,14 +114,15 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
   }, [zenMode]);
 
   useEffect(() => {
-    const savedBest = bestBpmByLesson[drill.id];
+    // Рекорды читаем через ref: они обновляются после каждого круга и не должны его прерывать
+    const savedBest = bestBpmRef.current[drill.id];
     setBpm(savedBest ? Math.max(drill.bpm, savedBest - 4) : drill.bpm);
     setActive(false);
     setStepIndex(0);
     setCycleCount(0);
     setCycleBanner(null);
     setLastTimingDeltaMs(null);
-  }, [drill.id, drill.bpm, bestBpmByLesson]);
+  }, [drill.id, drill.bpm]);
 
   const currentStep = drill.steps[stepIndex] ?? null;
   const upcomingSteps = useMemo(() => {
@@ -128,10 +134,11 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
   }, [drill.steps, stepIndex]);
 
   const preset = INSTRUMENT_PRESETS[settings.guitarType];
+  const tuning = getEffectiveTuning(settings);
 
   const targetFreq = currentStep
     ? midiToFrequency(
-        fretToMidi(currentStep.string, currentStep.fret, preset.tuningOffset)
+        fretToMidi(currentStep.string, currentStep.fret, tuning)
       )
     : null;
 
@@ -141,32 +148,40 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
       frame.midi,
       currentStep,
       preset.fretCount,
-      preset.tuningOffset
+      tuning
     );
-  }, [frame.midi, currentStep, preset.fretCount, preset.tuningOffset]);
+  }, [frame.midi, currentStep, preset.fretCount, tuning]);
 
   const centsToTarget = useMemo(() => {
     if (!frame.frequency || !targetFreq) return null;
     return Math.round(centsBetweenFrequencies(frame.frequency, targetFreq));
   }, [frame.frequency, targetFreq]);
 
-  const isMatchedNow =
-    active &&
-    currentStep !== null &&
+  const targetMidi = currentStep ? fretToMidi(currentStep.string, currentStep.fret, tuning) : null;
+  const isPitchMatched =
     centsToTarget !== null &&
     Math.abs(centsToTarget) <= settings.toleranceCents &&
     frame.clarity >= settings.minClarity;
+  const isMatchedNow =
+    active &&
+    targetMidi !== null &&
+    (noteGateRef.current.isEcho(frame)
+      ? isPitchMatched && noteGateRef.current.allowsLegato(targetMidi, frame.timestamp)
+      : isPitchMatched || frame.struckMidi === targetMidi);
+  // Эхо прошлой ноты не показываем как «другую струну»
+  const mentorFrame =
+    active && !isMatchedNow && noteGateRef.current.isEcho(frame) ? silenceFrame(frame) : frame;
 
   const mentorFeedback = useMemo(
     () =>
       evaluateLiveMentorFeedback({
         active,
         guitarType: settings.guitarType,
-        semitoneOffset: preset.tuningOffset,
-        frame,
+        semitoneOffset: tuning,
+        frame: mentorFrame,
         targetStep: currentStep,
-        detectedPosition,
-        centsToTarget,
+        detectedPosition: mentorFrame.midi === null ? null : detectedPosition,
+        centsToTarget: mentorFrame.frequency === null ? null : centsToTarget,
         isMatched: isMatchedNow,
         toleranceCents: settings.toleranceCents,
         lastTimingDeltaMs,
@@ -174,8 +189,8 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     [
       active,
       settings.guitarType,
-      preset.tuningOffset,
-      frame,
+      tuning,
+      mentorFrame,
       currentStep,
       detectedPosition,
       centsToTarget,
@@ -246,6 +261,16 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
       .slice(0, 5);
 
     const completedBpm = bpm;
+
+    // Сразу начинаем новый круг, не дожидаясь сервера: ученик уже играет дальше
+    cycleStartRef.current = performance.now();
+    cycleWrongRef.current = 0;
+    cycleClaritySumRef.current = 0;
+    cycleCentsSumRef.current = 0;
+    cycleSamplesRef.current = 0;
+    timingDeltasRef.current = [];
+    problemMapRef.current = new Map();
+    setStepIndex(0);
     setCycleCount((c) => c + 1);
 
     // Auto-BPM progression logic
@@ -298,15 +323,6 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
       console.error('Failed to save speed cycle:', err);
     }
 
-    // Reset counters for next continuous loop
-    cycleStartRef.current = performance.now();
-    cycleWrongRef.current = 0;
-    cycleClaritySumRef.current = 0;
-    cycleCentsSumRef.current = 0;
-    cycleSamplesRef.current = 0;
-    timingDeltasRef.current = [];
-    problemMapRef.current = new Map();
-    setStepIndex(0);
   }, [drill, bpm, autoSpeedUp, bpmStep, onSessionSaved]);
 
   // Real-time evaluation loop (faster hold duration for speed drills!)
@@ -316,13 +332,17 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     if (!active || !currentStep || !targetFreq) return;
     const now = frame.timestamp || performance.now();
     if (now < cooldownUntilRef.current) return;
+    if (noteGateRef.current.isRinging(frame)) return;
 
     const noteKey = `${currentStep.string}:${currentStep.fret}`;
 
-    if (isMatchedNow && centsToTarget !== null) {
-      cycleClaritySumRef.current += frame.clarity;
-      cycleCentsSumRef.current += Math.abs(centsToTarget);
-      cycleSamplesRef.current += 1;
+    if (isMatchedNow) {
+      missDetectorRef.current.push(false, now);
+      if (isPitchMatched && centsToTarget !== null) {
+        cycleClaritySumRef.current += frame.clarity;
+        cycleCentsSumRef.current += Math.abs(centsToTarget);
+        cycleSamplesRef.current += 1;
+      }
 
       if (holdStartRef.current === null) {
         holdStartRef.current = now;
@@ -333,12 +353,17 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
       if (heldMs >= effectiveHoldMs) {
         // Measure timing offset against nearest metronome beat
         const beatMs = (60 / Math.max(30, bpm)) * 1000;
-        const sinceLastBeat = now - lastBeatTimeRef.current;
+        const sinceLastBeat = holdStartRef.current - lastBeatTimeRef.current;
         const delta =
           sinceLastBeat <= beatMs / 2 ? sinceLastBeat : sinceLastBeat - beatMs;
         setLastTimingDeltaMs(Math.round(delta));
         timingDeltasRef.current.push(delta);
 
+        noteGateRef.current.hit(
+          fretToMidi(currentStep.string, currentStep.fret, tuning),
+          frame.onsetId,
+          now
+        );
         holdStartRef.current = null;
         setHoldProgress(0);
         setHitFlashKey((k) => k + 1);
@@ -357,11 +382,13 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
       holdStartRef.current = null;
       setHoldProgress(0);
       if (
-        frame.active &&
-        (frame.midi !== null || frame.buzzing) &&
-        now - lastWrongMarkRef.current > 650
+        missDetectorRef.current.push(
+          !noteGateRef.current.isEcho(frame) &&
+            frame.active &&
+            (frame.midi !== null || frame.buzzing),
+          now
+        )
       ) {
-        lastWrongMarkRef.current = now;
         cycleWrongRef.current += 1;
         const prev = problemMapRef.current.get(noteKey) ?? {
           string: currentStep.string,
@@ -369,7 +396,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
           noteName: fretToNoteName(
             currentStep.string,
             currentStep.fret,
-            preset.tuningOffset
+            tuning
           ),
           hits: 0,
           misses: 0,
@@ -406,6 +433,8 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     problemMapRef.current = new Map();
     holdStartRef.current = null;
     cooldownUntilRef.current = 0;
+    noteGateRef.current.reset();
+    missDetectorRef.current.reset();
     setStepIndex(0);
     setCycleCount(0);
     setCycleBanner(null);
@@ -509,7 +538,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
                 stepIndex={stepIndex}
                 active={active}
                 isMatched={isMatchedNow}
-                semitoneOffset={preset.tuningOffset}
+                semitoneOffset={tuning}
               />
             )}
 
@@ -519,7 +548,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
               active={active}
               isMatched={isMatchedNow}
               holdProgress={holdProgress}
-              semitoneOffset={preset.tuningOffset}
+              semitoneOffset={tuning}
             />
 
             <Fretboard
@@ -539,7 +568,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
               showAllNotes={settings.showFretboardNotes}
               previewVolume={settings.referenceVolume}
               synthTimbre={preset.synthTimbre}
-              semitoneOffset={preset.tuningOffset}
+              semitoneOffset={tuning}
             />
           </div>
 
@@ -803,7 +832,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
             stepIndex={stepIndex}
             active={active}
             isMatched={isMatchedNow}
-            semitoneOffset={preset.tuningOffset}
+            semitoneOffset={tuning}
           />
         )}
 
@@ -814,7 +843,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
           active={active}
           isMatched={isMatchedNow}
           holdProgress={holdProgress}
-          semitoneOffset={preset.tuningOffset}
+          semitoneOffset={tuning}
           compact
         />
 
@@ -836,7 +865,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
           showAllNotes={settings.showFretboardNotes}
           previewVolume={settings.referenceVolume}
           synthTimbre={preset.synthTimbre}
-          semitoneOffset={preset.tuningOffset}
+          semitoneOffset={tuning}
         />
 
         {/* Progress strip */}

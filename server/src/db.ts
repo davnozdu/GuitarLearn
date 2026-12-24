@@ -183,7 +183,24 @@ export class GuitarDb {
   }
 
   // ---- Practice Sessions & Stats ----
-  createSession(payload: CreateSessionPayload): PracticeSession {
+  createSession(input: CreateSessionPayload): PracticeSession {
+    const num = (v: unknown, min: number, max: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : min;
+    };
+    const payload: CreateSessionPayload = {
+      ...input,
+      category: input.category || 'custom',
+      mode: input.mode || 'wait',
+      bpm: Math.round(num(input.bpm, 0, 999)),
+      durationSec: num(input.durationSec, 0, 86_400),
+      totalNotes: Math.round(num(input.totalNotes, 0, 1e6)),
+      cleanHits: Math.round(num(input.cleanHits, 0, 1e6)),
+      accuracy: num(input.accuracy, 0, 100),
+      avgClarity: num(input.avgClarity, 0, 1),
+      avgCentsOff: num(input.avgCentsOff, 0, 1200),
+      problemNotes: Array.isArray(input.problemNotes) ? input.problemNotes : [],
+    };
     const id = crypto.randomUUID();
     const createdAt = new Date().toISOString();
 
@@ -201,14 +218,14 @@ export class GuitarDb {
         payload.lessonTitle,
         payload.category,
         payload.mode,
-        Math.round(payload.bpm),
-        Number(payload.durationSec) || 0,
-        Math.round(payload.totalNotes),
-        Math.round(payload.cleanHits),
-        Math.max(0, Math.min(100, Number(payload.accuracy) || 0)),
-        Math.max(0, Math.min(1, Number(payload.avgClarity) || 0)),
-        Math.max(0, Number(payload.avgCentsOff) || 0),
-        JSON.stringify(payload.problemNotes || []),
+        payload.bpm,
+        payload.durationSec,
+        payload.totalNotes,
+        payload.cleanHits,
+        payload.accuracy,
+        payload.avgClarity,
+        payload.avgCentsOff,
+        JSON.stringify(payload.problemNotes),
         createdAt
       );
 
@@ -242,8 +259,12 @@ export class GuitarDb {
     }));
   }
 
-  getProgressStats(): ProgressStats {
-    const sessions = this.listSessions(200);
+  /** tzOffsetMin — Date.getTimezoneOffset() ученика: «сегодня» считается по его часам, а не по UTC */
+  getProgressStats(tzOffsetMin = 0): ProgressStats {
+    const dayKey = (ms: number) => new Date(ms - tzOffsetMin * 60_000).toISOString().slice(0, 10);
+    const DAY_MS = 86_400_000;
+    const now = Date.now();
+    const sessions = this.listSessions(-1); // SQLite: LIMIT -1 — без ограничения
     const totalSessions = sessions.length;
     const totalPracticeMinutes = Math.round(
       sessions.reduce((acc, s) => acc + s.durationSec, 0) / 60
@@ -268,7 +289,7 @@ export class GuitarDb {
     // Daily stats (last 14 days)
     const dailyMap = new Map<string, { sec: number; accSum: number; count: number }>();
     for (const s of sessions) {
-      const date = s.createdAt.slice(0, 10);
+      const date = dayKey(Date.parse(s.createdAt));
       const entry = dailyMap.get(date) ?? { sec: 0, accSum: 0, count: 0 };
       entry.sec += s.durationSec;
       entry.accSum += s.accuracy;
@@ -277,11 +298,8 @@ export class GuitarDb {
     }
 
     const dailyMinutes: { date: string; minutes: number; accuracy: number }[] = [];
-    const today = new Date();
     for (let i = 13; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(today.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
+      const key = dayKey(now - i * DAY_MS);
       const val = dailyMap.get(key);
       dailyMinutes.push({
         date: key,
@@ -292,14 +310,10 @@ export class GuitarDb {
 
     // Streak calculation (consecutive days ending today or yesterday)
     let streakDays = 0;
-    const cursor = new Date();
-    const todayKey = cursor.toISOString().slice(0, 10);
-    if (!dailyMap.has(todayKey)) {
-      cursor.setDate(cursor.getDate() - 1);
-    }
-    while (dailyMap.has(cursor.toISOString().slice(0, 10))) {
+    let cursor = dailyMap.has(dayKey(now)) ? now : now - DAY_MS;
+    while (dailyMap.has(dayKey(cursor))) {
       streakDays += 1;
-      cursor.setDate(cursor.getDate() - 1);
+      cursor -= DAY_MS;
     }
 
     // Aggregate top problem notes
@@ -471,12 +485,12 @@ export class GuitarDb {
       )
       .run(
         id,
-        song.title.trim(),
-        song.subtitle.trim(),
+        String(song.title).trim(),
+        String(song.subtitle ?? '').trim(),
         song.category || 'custom',
         song.difficulty || 'beginner',
         Math.max(30, Math.min(220, Math.round(song.bpm || 72))),
-        song.description.trim(),
+        String(song.description ?? '').trim(),
         JSON.stringify(song.tips || []),
         JSON.stringify(song.steps || []),
         createdAt
@@ -484,6 +498,9 @@ export class GuitarDb {
 
     return {
       ...song,
+      subtitle: String(song.subtitle ?? '').trim(),
+      description: String(song.description ?? '').trim(),
+      tips: song.tips || [],
       id,
       isCustom: true,
       createdAt,
