@@ -229,7 +229,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   }, [active, voiceGuideEnabled]);
 
   const targetMidi = currentStep
-    ? fretToMidi(currentStep.string, currentStep.fret)
+    ? fretToMidi(currentStep.string, currentStep.fret, preset.tuningOffset)
     : null;
   const targetFreq = targetMidi !== null ? midiToFrequency(targetMidi) : null;
 
@@ -241,8 +241,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
   const detectedPosition = useMemo(() => {
     if (frame.midi === null) return null;
-    return pickBestPositionForMidi(frame.midi, currentStep, visibleFretCount);
-  }, [frame.midi, currentStep, visibleFretCount]);
+    return pickBestPositionForMidi(
+      frame.midi,
+      currentStep,
+      visibleFretCount,
+      preset.tuningOffset
+    );
+  }, [frame.midi, currentStep, visibleFretCount, preset.tuningOffset]);
 
   const centsToTarget = useMemo(() => {
     if (!frame.frequency || !targetFreq) return null;
@@ -261,6 +266,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       evaluateLiveMentorFeedback({
         active,
         guitarType: settings.guitarType,
+        semitoneOffset: preset.tuningOffset,
         frame,
         targetStep: currentStep,
         detectedPosition,
@@ -271,6 +277,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     [
       active,
       settings.guitarType,
+      preset.tuningOffset,
       frame,
       currentStep,
       detectedPosition,
@@ -421,7 +428,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         m = {
           string: currentStep.string,
           fret: currentStep.fret,
-          noteName: fretToNoteName(currentStep.string, currentStep.fret),
+          noteName: fretToNoteName(
+            currentStep.string,
+            currentStep.fret,
+            preset.tuningOffset
+          ),
           hits: 0,
           misses: 0,
           centsSum: 0,
@@ -570,7 +581,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
     slice.forEach((step, idx) => {
       const timer = window.setTimeout(() => {
-        playFretNote(step.string, step.fret, settings.referenceVolume, preset.synthTimbre);
+        playFretNote(
+          step.string,
+          step.fret,
+          settings.referenceVolume,
+          preset.synthTimbre,
+          preset.tuningOffset
+        );
         if (idx === slice.length - 1) {
           setIsPreviewPlaying(false);
         }
@@ -947,7 +964,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                     Сейчас нажать
                   </div>
                   <div className="text-xs font-bold text-white truncate">
-                    {describeStepShort(currentStep)}
+                    {describeStepShort(currentStep, preset.tuningOffset)}
                   </div>
                 </div>
               </div>
@@ -966,7 +983,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                       Далее (+1)
                     </div>
                     <div className="text-xs font-semibold text-slate-100 truncate">
-                      {describeStepShort(upcomingSteps[0])}
+                      {describeStepShort(upcomingSteps[0], preset.tuningOffset)}
                     </div>
                   </div>
                 </div>
@@ -990,7 +1007,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                       Потом (+2)
                     </div>
                     <div className="text-xs text-slate-300 truncate">
-                      {describeStepShort(upcomingSteps[1])}
+                      {describeStepShort(upcomingSteps[1], preset.tuningOffset)}
                     </div>
                   </div>
                 </div>
@@ -1019,6 +1036,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             showNoteNames={settings.showNoteNames}
             previewVolume={settings.referenceVolume}
             synthTimbre={preset.synthTimbre}
+            semitoneOffset={preset.tuningOffset}
           />
 
           {/* Note sequence timeline */}
@@ -1050,7 +1068,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   <button
                     key={idx}
                     onClick={() => {
-                      playFretNote(st.string, st.fret, settings.referenceVolume);
+                      playFretNote(
+                        st.string,
+                        st.fret,
+                        settings.referenceVolume,
+                        preset.synthTimbre,
+                        preset.tuningOffset
+                      );
                       if (!active) setStepIndex(idx);
                     }}
                     className={`shrink-0 rounded-xl border px-2.5 py-1.5 text-center transition cursor-pointer min-w-[54px] ${
@@ -1064,7 +1088,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                     }`}
                   >
                     <div className="text-[11px] font-bold">
-                      {fretToNoteName(st.string, st.fret)}
+                      {fretToNoteName(st.string, st.fret, preset.tuningOffset)}
                     </div>
                     <div className="text-[10px] opacity-75">
                       S{st.string}•L{st.fret}

@@ -349,6 +349,8 @@ export function App() {
             onConnect={() => void audio.start()}
             referenceVolume={settings.referenceVolume}
             synthTimbre={activePreset.synthTimbre}
+            semitoneOffset={activePreset.tuningOffset}
+            tuningLabel={activePreset.tuningLabel}
             onOpenGuidedWizard={handleOpenTuneWizard}
           />
         )}
@@ -401,6 +403,8 @@ export function App() {
         connected={audio.connected}
         referenceVolume={settings.referenceVolume}
         synthTimbre={activePreset.synthTimbre}
+        semitoneOffset={activePreset.tuningOffset}
+        tuningLabel={activePreset.tuningLabel}
         onConnect={() => void audio.start()}
         onComplete={markTunedAndResume}
         onSkip={markTunedAndResume}

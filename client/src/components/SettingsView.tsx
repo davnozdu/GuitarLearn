@@ -74,8 +74,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <label className="text-xs font-semibold text-slate-300">
             Тип гитары (автоматически подстраивает звук, гриф и уроки)
           </label>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {(['classical', 'acoustic', 'electric'] as GuitarType[]).map((val) => (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {(['classical', 'acoustic', 'guitalele', 'electric'] as GuitarType[]).map((val) => (
               <button
                 key={val}
                 onClick={() => onSelectGuitarType(val)}
@@ -83,17 +83,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   settings.guitarType === val
                     ? val === 'electric'
                       ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
-                      : 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                      : val === 'guitalele'
+                        ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                        : 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
                     : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {INSTRUMENT_PRESETS[val].label}
+                {INSTRUMENT_PRESETS[val].shortLabel}
               </button>
             ))}
           </div>
-          <p className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300">
-            {activePreset.description}
-          </p>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 space-y-1">
+            <div className="font-semibold text-sky-300">
+              Строй: {activePreset.tuningLabel}
+            </div>
+            <p>{activePreset.description}</p>
+          </div>
         </div>
 
         {/* Toggles */}

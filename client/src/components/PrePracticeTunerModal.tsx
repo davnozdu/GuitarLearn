@@ -9,7 +9,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import {
-  STANDARD_STRINGS,
+  getStringsForOffset,
   centsBetweenFrequencies,
   type GuitarStringDef,
 } from '../audio/musicTheory';
@@ -17,15 +17,14 @@ import type { PitchFrame } from '../audio/pitchEngine';
 import type { SynthTimbre } from '../audio/instrumentPresets';
 import { playGuitarNote, playSuccessPing } from '../audio/synth';
 
-/** Tuning order from thickest (6th E2) to thinnest (1st E4) */
-const TUNING_ORDER: GuitarStringDef[] = [...STANDARD_STRINGS].reverse();
-
 interface PrePracticeTunerModalProps {
   open: boolean;
   frame: PitchFrame;
   connected: boolean;
   referenceVolume: number;
   synthTimbre: SynthTimbre;
+  semitoneOffset?: number;
+  tuningLabel?: string;
   onConnect: () => void;
   onComplete: () => void;
   onSkip: () => void;
@@ -38,11 +37,22 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
   connected,
   referenceVolume,
   synthTimbre,
+  semitoneOffset = 0,
+  tuningLabel = 'E–A–D–G–B–e (стандарт)',
   onConnect,
   onComplete,
   onSkip,
   onClose,
 }) => {
+  const strings = useMemo(
+    () => getStringsForOffset(semitoneOffset),
+    [semitoneOffset]
+  );
+  const tuningOrder: GuitarStringDef[] = useMemo(
+    () => [...strings].reverse(),
+    [strings]
+  );
+
   const [currentIdx, setCurrentIdx] = useState(0);
   const [tunedStrings, setTunedStrings] = useState<number[]>([]);
   const [holdProgress, setHoldProgress] = useState(0);
@@ -58,10 +68,10 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
       holdStartRef.current = null;
       cooldownUntilRef.current = 0;
     }
-  }, [open]);
+  }, [open, semitoneOffset]);
 
-  const targetString = TUNING_ORDER[currentIdx] ?? TUNING_ORDER[0];
-  const allTuned = tunedStrings.length === TUNING_ORDER.length;
+  const targetString = tuningOrder[currentIdx] ?? tuningOrder[0];
+  const allTuned = tunedStrings.length === tuningOrder.length;
 
   const centsOff = useMemo(() => {
     if (!frame.frequency || !targetString) return null;
@@ -99,7 +109,7 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
         setTunedStrings((prev) => {
           const next = prev.includes(sNum) ? prev : [...prev, sNum];
           // Advance to next untuned string automatically
-          const nextUntunedIdx = TUNING_ORDER.findIndex(
+          const nextUntunedIdx = tuningOrder.findIndex(
             (s) => !next.includes(s.stringNumber)
           );
           if (nextUntunedIdx !== -1) {
@@ -120,6 +130,7 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
     frame.timestamp,
     targetString.stringNumber,
     referenceVolume,
+    tuningOrder,
   ]);
 
   if (!open) return null;
@@ -138,7 +149,7 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 border border-sky-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">
-              Проверка строя перед занятием
+              Проверка строя: {tuningLabel}
             </div>
             <h2 className="mt-1.5 text-xl sm:text-2xl font-black text-white">
               {allTuned
@@ -162,7 +173,7 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
 
         {/* 6-String Progress Bar */}
         <div className="grid grid-cols-6 gap-1.5">
-          {TUNING_ORDER.map((s, idx) => {
+          {tuningOrder.map((s, idx) => {
             const isTuned = tunedStrings.includes(s.stringNumber);
             const isCurr = !allTuned && idx === currentIdx;
             return (
@@ -207,13 +218,13 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
                 const y = 44 + i * 42;
                 const isCurr = !allTuned && targetString.stringNumber === sNum;
                 const isTuned = tunedStrings.includes(sNum);
-                const def = STANDARD_STRINGS.find((s) => s.stringNumber === sNum)!;
+                const def = strings.find((s) => s.stringNumber === sNum)!;
                 return (
                   <g
                     key={sNum}
                     className="cursor-pointer"
                     onClick={() =>
-                      setCurrentIdx(TUNING_ORDER.findIndex((x) => x.stringNumber === sNum))
+                      setCurrentIdx(tuningOrder.findIndex((x) => x.stringNumber === sNum))
                     }
                   >
                     <line
@@ -253,13 +264,13 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
                 const y = 44 + i * 42;
                 const isCurr = !allTuned && targetString.stringNumber === sNum;
                 const isTuned = tunedStrings.includes(sNum);
-                const def = STANDARD_STRINGS.find((s) => s.stringNumber === sNum)!;
+                const def = strings.find((s) => s.stringNumber === sNum)!;
                 return (
                   <g
                     key={sNum}
                     className="cursor-pointer"
                     onClick={() =>
-                      setCurrentIdx(TUNING_ORDER.findIndex((x) => x.stringNumber === sNum))
+                      setCurrentIdx(tuningOrder.findIndex((x) => x.stringNumber === sNum))
                     }
                   >
                     <line

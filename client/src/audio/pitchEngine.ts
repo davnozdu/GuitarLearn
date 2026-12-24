@@ -329,7 +329,7 @@ export class GuitarAudioEngine {
       this.audioCtx.sampleRate
     );
 
-    const inGuitarRange = rawFreq >= 70 && rawFreq <= 1400;
+    const inGuitarRange = rawFreq >= 70 && rawFreq <= 1850;
 
     if (!inGuitarRange || clarity < Math.max(0.55, this.minClarity - 0.16)) {
       this.onFrame({

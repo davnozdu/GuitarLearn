@@ -18,9 +18,10 @@ function getSynthContext(): AudioContext {
 
 /**
  * Plucked guitar tone using Karplus-Strong synthesis with selectable timbre:
- * - 'nylon'    : warm, mellow classical guitar pluck
- * - 'steel'    : bright acoustic guitar pluck
- * - 'electric' : crisp, longer-sustain clean electric tone
+ * - 'nylon'     : warm, mellow classical guitar pluck
+ * - 'guitalele' : light, bright short-scale nylon mini-guitar pluck
+ * - 'steel'     : bright acoustic guitar pluck
+ * - 'electric'  : crisp, longer-sustain clean electric tone
  */
 export function playGuitarNote(
   frequency: number,
@@ -30,7 +31,12 @@ export function playGuitarNote(
 ): void {
   const ctx = getSynthContext();
   const sampleRate = ctx.sampleRate;
-  const effectiveDuration = timbre === 'electric' ? durationSec * 1.15 : durationSec;
+  const effectiveDuration =
+    timbre === 'electric'
+      ? durationSec * 1.15
+      : timbre === 'guitalele'
+        ? durationSec * 0.78
+        : durationSec;
   const totalSamples = Math.floor(sampleRate * effectiveDuration);
   const buffer = ctx.createBuffer(1, totalSamples, sampleRate);
   const data = buffer.getChannelData(0);
@@ -38,8 +44,14 @@ export function playGuitarNote(
   const period = Math.max(2, Math.round(sampleRate / frequency));
   const ring = new Float32Array(period);
 
-  // Excitation sharpness per timbre
-  const smoothFactor = timbre === 'nylon' ? 0.72 : timbre === 'electric' ? 0.25 : 0.42;
+  const smoothFactor =
+    timbre === 'nylon'
+      ? 0.72
+      : timbre === 'guitalele'
+        ? 0.56
+        : timbre === 'electric'
+          ? 0.25
+          : 0.42;
   let prev = 0;
   for (let i = 0; i < period; i++) {
     const noise = Math.random() * 2 - 1;
@@ -48,18 +60,19 @@ export function playGuitarNote(
   }
 
   const baseDecay =
-    timbre === 'nylon'
-      ? 0.992
-      : timbre === 'electric'
-        ? 0.9972
-        : 0.995;
-  const decay = frequency < 130 ? Math.min(0.998, baseDecay + 0.0015) : baseDecay;
+    timbre === 'guitalele'
+      ? 0.988
+      : timbre === 'nylon'
+        ? 0.992
+        : timbre === 'electric'
+          ? 0.9972
+          : 0.995;
+  const decay = frequency < 140 ? Math.min(0.998, baseDecay + 0.0015) : baseDecay;
 
   let idx = 0;
   for (let i = 0; i < totalSamples; i++) {
     const current = ring[idx];
     const next = ring[(idx + 1) % period];
-    // Nylon uses slightly heavier low-pass averaging for warm round tone
     const avg =
       timbre === 'nylon'
         ? (0.35 * current + 0.65 * next) * decay
@@ -75,7 +88,13 @@ export function playGuitarNote(
   const filter = ctx.createBiquadFilter();
   filter.type = 'lowpass';
   filter.frequency.value =
-    timbre === 'nylon' ? 1900 : timbre === 'electric' ? 3800 : 3100;
+    timbre === 'nylon'
+      ? 1900
+      : timbre === 'guitalele'
+        ? 2800
+        : timbre === 'electric'
+          ? 3800
+          : 3100;
 
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(
@@ -94,15 +113,13 @@ export function playFretNote(
   stringNumber: number,
   fret: number,
   volume = 0.6,
-  timbre: SynthTimbre = 'steel'
+  timbre: SynthTimbre = 'steel',
+  semitoneOffset = 0
 ): void {
-  const freq = midiToFrequency(fretToMidi(stringNumber, fret));
+  const freq = midiToFrequency(fretToMidi(stringNumber, fret, semitoneOffset));
   playGuitarNote(freq, volume, 1.5, timbre);
 }
 
-/**
- * Crisp woodblock-style metronome click
- */
 export function playMetronomeClick(accent = false, volume = 0.5): void {
   const ctx = getSynthContext();
   const osc = ctx.createOscillator();
@@ -122,9 +139,6 @@ export function playMetronomeClick(accent = false, volume = 0.5): void {
   osc.stop(ctx.currentTime + 0.055);
 }
 
-/**
- * Gentle positive chime when a note is cleanly hit
- */
 export function playSuccessPing(volume = 0.25): void {
   const ctx = getSynthContext();
   const osc = ctx.createOscillator();

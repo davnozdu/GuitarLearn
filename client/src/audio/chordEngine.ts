@@ -353,7 +353,7 @@ export function extractGuitarChroma(
   const binWidth = sampleRate / fftSize;
 
   const minBin = Math.max(1, Math.floor(75 / binWidth));
-  const maxBin = Math.min(freqDataDb.length - 1, Math.ceil(1650 / binWidth));
+  const maxBin = Math.min(freqDataDb.length - 1, Math.ceil(2100 / binWidth));
 
   // Find noise floor dynamically to handle both quiet acoustic mics & hot USB interfaces
   let peakDb = -100;
@@ -400,7 +400,38 @@ export function extractGuitarChroma(
   return chroma;
 }
 
-export function analyzeChroma(chroma: number[]): ChordDetectionResult {
+/**
+ * Transposes a standard guitar chord shape by semitoneOffset (e.g. +5 for Guitalele A–D–G–C–E–A).
+ * Keeps the exact same finger shape while updating the sounding pitch classes and sounding chord name!
+ */
+export function transposeChordDef(
+  chord: GuitarChordDef,
+  semitoneOffset = 0
+): GuitarChordDef & { shapeName: string } {
+  if (semitoneOffset === 0) {
+    return { ...chord, shapeName: chord.name };
+  }
+  const shiftedRoot = ((chord.rootPc + semitoneOffset) % 12 + 12) % 12;
+  const shiftedPcs = chord.pitchClasses.map(
+    (pc) => ((pc + semitoneOffset) % 12 + 12) % 12
+  );
+  // Preserve chord suffix (m, 5, maj7, etc.) while transposing the root note letter
+  const suffix = chord.name.replace(/^[A-G][#b]?/, '');
+  const soundingName = `${NOTE_NAMES[shiftedRoot]}${suffix}`;
+  return {
+    ...chord,
+    name: soundingName,
+    shapeName: chord.name,
+    ruName: `${soundingName} (аппликатура ${chord.name})`,
+    rootPc: shiftedRoot,
+    pitchClasses: shiftedPcs,
+  };
+}
+
+export function analyzeChroma(
+  chroma: number[],
+  semitoneOffset = 0
+): ChordDetectionResult {
   const energy = chroma.reduce((a, b) => a + b, 0);
 
   const scoreForChord = (chord: GuitarChordDef) => {
@@ -455,7 +486,8 @@ export function analyzeChroma(chroma: number[]): ChordDetectionResult {
 
   let bestName: string | null = null;
   let bestScore = 0;
-  for (const ch of CHORD_LIBRARY) {
+  for (const rawChord of CHORD_LIBRARY) {
+    const ch = transposeChordDef(rawChord, semitoneOffset);
     const { score } = scoreForChord(ch);
     if (score > bestScore) {
       bestScore = score;

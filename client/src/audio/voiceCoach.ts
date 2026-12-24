@@ -34,8 +34,8 @@ export function speakStepInstruction(step: NoteStep): void {
   }
 }
 
-export function describeStepShort(step: NoteStep): string {
-  const note = fretToNoteName(step.string, step.fret);
+export function describeStepShort(step: NoteStep, semitoneOffset = 0): string {
+  const note = fretToNoteName(step.string, step.fret, semitoneOffset);
   return step.fret === 0
     ? `${step.string}-я откр. (${note})`
     : `Стр. ${step.string} • Лад ${step.fret} (${note})`;

@@ -42,8 +42,13 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
 
   const detectedPosition = useMemo(() => {
     if (frame.midi === null) return null;
-    return pickBestPositionForMidi(frame.midi, null, preset.fretCount);
-  }, [frame.midi, preset.fretCount]);
+    return pickBestPositionForMidi(
+      frame.midi,
+      null,
+      preset.fretCount,
+      preset.tuningOffset
+    );
+  }, [frame.midi, preset.fretCount, preset.tuningOffset]);
 
   const handleToggleRecord = async () => {
     setSavedNotice(null);
@@ -218,6 +223,7 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
         scaleRoot={selectedScale.root}
         previewVolume={settings.referenceVolume}
         synthTimbre={preset.synthTimbre}
+        semitoneOffset={preset.tuningOffset}
       />
     </div>
   );

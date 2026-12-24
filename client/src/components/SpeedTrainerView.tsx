@@ -97,16 +97,23 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     ];
   }, [drill.steps, stepIndex]);
 
-  const targetFreq = currentStep
-    ? midiToFrequency(fretToMidi(currentStep.string, currentStep.fret))
-    : null;
-
   const preset = INSTRUMENT_PRESETS[settings.guitarType];
+
+  const targetFreq = currentStep
+    ? midiToFrequency(
+        fretToMidi(currentStep.string, currentStep.fret, preset.tuningOffset)
+      )
+    : null;
 
   const detectedPosition = useMemo(() => {
     if (frame.midi === null) return null;
-    return pickBestPositionForMidi(frame.midi, currentStep, preset.fretCount);
-  }, [frame.midi, currentStep, preset.fretCount]);
+    return pickBestPositionForMidi(
+      frame.midi,
+      currentStep,
+      preset.fretCount,
+      preset.tuningOffset
+    );
+  }, [frame.midi, currentStep, preset.fretCount, preset.tuningOffset]);
 
   const centsToTarget = useMemo(() => {
     if (!frame.frequency || !targetFreq) return null;
@@ -125,6 +132,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
       evaluateLiveMentorFeedback({
         active,
         guitarType: settings.guitarType,
+        semitoneOffset: preset.tuningOffset,
         frame,
         targetStep: currentStep,
         detectedPosition,
@@ -136,6 +144,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     [
       active,
       settings.guitarType,
+      preset.tuningOffset,
       frame,
       currentStep,
       detectedPosition,
@@ -310,7 +319,11 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
         const prev = problemMapRef.current.get(noteKey) ?? {
           string: currentStep.string,
           fret: currentStep.fret,
-          noteName: fretToNoteName(currentStep.string, currentStep.fret),
+          noteName: fretToNoteName(
+            currentStep.string,
+            currentStep.fret,
+            preset.tuningOffset
+          ),
           hits: 0,
           misses: 0,
           avgCentsOff: Math.abs(centsToTarget ?? 0),
@@ -593,6 +606,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
           showNoteNames={settings.showNoteNames}
           previewVolume={settings.referenceVolume}
           synthTimbre={preset.synthTimbre}
+          semitoneOffset={preset.tuningOffset}
         />
 
         {/* Progress strip */}

@@ -83,9 +83,9 @@ export const AudioBar: React.FC<AudioBarProps> = ({
           {/* 1-Click Guitar Mode Auto-Switcher */}
           <div
             className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-0.5 text-xs"
-            title="Автоматически переключает пресет микрофона/USB, число ладов, тембр и подсказки"
+            title="Автоматически переключает строй, пресет микрофона/USB, число ладов, тембр и подсказки"
           >
-            {(['classical', 'acoustic', 'electric'] as GuitarType[]).map((gt) => (
+            {(['classical', 'acoustic', 'guitalele', 'electric'] as GuitarType[]).map((gt) => (
               <button
                 key={gt}
                 onClick={() => onSelectGuitarType(gt)}
@@ -93,7 +93,9 @@ export const AudioBar: React.FC<AudioBarProps> = ({
                   settings.guitarType === gt
                     ? gt === 'electric'
                       ? 'bg-amber-500/25 text-amber-300'
-                      : 'bg-emerald-500/25 text-emerald-300'
+                      : gt === 'guitalele'
+                        ? 'bg-cyan-500/25 text-cyan-200'
+                        : 'bg-emerald-500/25 text-emerald-300'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >

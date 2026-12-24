@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Volume2, CheckCircle2 } from 'lucide-react';
 import {
-  STANDARD_STRINGS,
+  getStringsForOffset,
   centsBetweenFrequencies,
   type GuitarStringDef,
 } from '../audio/musicTheory';
@@ -15,6 +15,8 @@ interface TunerViewProps {
   onConnect: () => void;
   referenceVolume: number;
   synthTimbre: SynthTimbre;
+  semitoneOffset?: number;
+  tuningLabel?: string;
   onOpenGuidedWizard?: () => void;
 }
 
@@ -24,18 +26,24 @@ export const TunerView: React.FC<TunerViewProps> = ({
   onConnect,
   referenceVolume,
   synthTimbre,
+  semitoneOffset = 0,
+  tuningLabel = 'E–A–D–G–B–e (стандарт)',
   onOpenGuidedWizard,
 }) => {
   const [lockedString, setLockedString] = useState<number | null>(null);
+  const strings = useMemo(
+    () => getStringsForOffset(semitoneOffset),
+    [semitoneOffset]
+  );
 
   const activeString: GuitarStringDef | null = useMemo(() => {
     if (lockedString !== null) {
-      return STANDARD_STRINGS.find((s) => s.stringNumber === lockedString) ?? null;
+      return strings.find((s) => s.stringNumber === lockedString) ?? null;
     }
     if (!frame.frequency) return null;
-    let closest = STANDARD_STRINGS[0];
+    let closest = strings[0];
     let minDiff = Infinity;
-    for (const s of STANDARD_STRINGS) {
+    for (const s of strings) {
       const diff = Math.abs(centsBetweenFrequencies(frame.frequency, s.frequency));
       if (diff < minDiff) {
         minDiff = diff;
@@ -43,7 +51,7 @@ export const TunerView: React.FC<TunerViewProps> = ({
       }
     }
     return closest;
-  }, [lockedString, frame.frequency]);
+  }, [lockedString, frame.frequency, strings]);
 
   const centsOff = useMemo(() => {
     if (!frame.frequency || !activeString) return null;
@@ -63,7 +71,7 @@ export const TunerView: React.FC<TunerViewProps> = ({
           <div className="text-left">
             <h2 className="text-xl font-bold text-white">Гитарный тюнер</h2>
             <p className="text-xs text-slate-400">
-              Стандартный строй E–A–D–G–B–e • 440 Гц
+              Строй: {tuningLabel} • 440 Гц
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -183,7 +191,7 @@ export const TunerView: React.FC<TunerViewProps> = ({
 
       {/* 6 String reference cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        {[...STANDARD_STRINGS].reverse().map((s) => {
+        {[...strings].reverse().map((s) => {
           const isSelected = activeString?.stringNumber === s.stringNumber;
           const isLocked = lockedString === s.stringNumber;
           return (

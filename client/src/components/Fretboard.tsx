@@ -51,6 +51,8 @@ export interface FretboardProps {
   previewVolume?: number;
   /** Synthesized reference guitar timbre */
   synthTimbre?: SynthTimbre;
+  /** Semitone shift from standard E2–E4 tuning (+5 for Guitalele A2–A4) */
+  semitoneOffset?: number;
 }
 
 const INLAY_FRETS = [3, 5, 7, 9, 12, 15];
@@ -76,6 +78,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
   onFretClick,
   previewVolume = 0.55,
   synthTimbre = 'steel',
+  semitoneOffset = 0,
 }) => {
   const [vibPhase, setVibPhase] = useState(0);
   const [clickedFlash, setClickedFlash] = useState<{
@@ -176,7 +179,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
   }, [targetStep, leftHanded, fretCount]);
 
   const handleCellClick = (stringNumber: 1 | 2 | 3 | 4 | 5 | 6, fret: number) => {
-    playFretNote(stringNumber, fret, previewVolume, synthTimbre);
+    playFretNote(stringNumber, fret, previewVolume, synthTimbre, semitoneOffset);
     setClickedFlash({ string: stringNumber, fret, until: performance.now() + 550 });
     onFretClick?.(stringNumber, fret);
   };
@@ -406,7 +409,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
         {scaleSet.size > 0 &&
           STANDARD_STRINGS.map((str) =>
             Array.from({ length: fretCount + 1 }, (_, fret) => {
-              const midi = fretToMidi(str.stringNumber, fret);
+              const midi = fretToMidi(str.stringNumber, fret, semitoneOffset);
               const pc = ((midi % 12) + 12) % 12;
               if (!scaleSet.has(pc)) return null;
               const isRoot = pc === scaleRoot;
@@ -503,7 +506,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
                 onClick={() => handleCellClick(str.stringNumber, fret)}
               >
                 <title>
-                  Струна {str.stringNumber}, лад {fret} ({fretToNoteName(str.stringNumber, fret)}) — нажмите, чтобы послушать
+                  Струна {str.stringNumber}, лад {fret} ({fretToNoteName(str.stringNumber, fret, semitoneOffset)}) — нажмите, чтобы послушать
                 </title>
               </rect>
             );
@@ -692,7 +695,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
           const cx = fretCenterX(targetStep.fret);
           const cy = stringY(targetStep.string);
           const fInfo = FINGER_INFO[targetStep.finger];
-          const noteLabel = fretToNoteName(targetStep.string, targetStep.fret);
+          const noteLabel = fretToNoteName(targetStep.string, targetStep.fret, semitoneOffset);
 
           // Live micro-status pill right on target fret (buzz / sharp / flat / spot-on)
           let microStatus: { text: string; bg: string; fg: string } | null = null;
@@ -840,7 +843,7 @@ export const Fretboard: React.FC<FretboardProps> = ({
             const dy = stringY(detectedPosition.string);
             const noteLabel =
               detectedNoteName ||
-              fretToNoteName(detectedPosition.string, detectedPosition.fret);
+              fretToNoteName(detectedPosition.string, detectedPosition.fret, semitoneOffset);
 
             const dotColor = isWrongPress
               ? '#f43f5e'

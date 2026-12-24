@@ -1,4 +1,4 @@
-export type GuitarType = 'acoustic' | 'classical' | 'electric';
+export type GuitarType = 'acoustic' | 'classical' | 'guitalele' | 'electric';
 export type InputChannelMode = 'mix' | 'left' | 'right';
 export type AmpTone = 'clean' | 'crunch';
 export type RightHandAction = 'p' | 'i' | 'm' | 'a' | 'down' | 'up';

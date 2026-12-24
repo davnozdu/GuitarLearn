@@ -21,7 +21,7 @@ export interface GuitarStringDef {
   ruName: string;
   midi: number;
   frequency: number;
-  gauge: number; // visual thickness
+  gauge: number;
 }
 
 /**
@@ -67,14 +67,41 @@ export function midiToNoteInfo(midi: number): {
   };
 }
 
-export function fretToMidi(stringNumber: number, fret: number): number {
-  const open = STRING_BY_NUMBER[stringNumber];
-  if (!open) return 40;
-  return open.midi + fret;
+/**
+ * Returns the 6 open-string definitions shifted by semitoneOffset
+ * (0 = Standard Guitar E2–E4, +5 = Guitalele A2–D3–G3–C4–E4–A4)
+ */
+export function getStringsForOffset(semitoneOffset = 0): GuitarStringDef[] {
+  if (semitoneOffset === 0) return STANDARD_STRINGS;
+  return STANDARD_STRINGS.map((s) => {
+    const midi = s.midi + semitoneOffset;
+    const info = midiToNoteInfo(midi);
+    return {
+      ...s,
+      midi,
+      name: info.fullName,
+      ruName: `${info.ruNote} (${s.stringNumber}-я)`,
+      frequency: midiToFrequency(midi),
+    };
+  });
 }
 
-export function fretToNoteName(stringNumber: number, fret: number): string {
-  return midiToNoteInfo(fretToMidi(stringNumber, fret)).fullName;
+export function fretToMidi(
+  stringNumber: number,
+  fret: number,
+  semitoneOffset = 0
+): number {
+  const open = STRING_BY_NUMBER[stringNumber];
+  if (!open) return 40 + semitoneOffset;
+  return open.midi + semitoneOffset + fret;
+}
+
+export function fretToNoteName(
+  stringNumber: number,
+  fret: number,
+  semitoneOffset = 0
+): string {
+  return midiToNoteInfo(fretToMidi(stringNumber, fret, semitoneOffset)).fullName;
 }
 
 export function centsBetweenFrequencies(measuredFreq: number, targetFreq: number): number {
@@ -86,13 +113,14 @@ export interface FretPosition {
   fret: number;
 }
 
-/**
- * Find all playable fretboard positions for a given MIDI note within [0..maxFret]
- */
-export function findPositionsForMidi(midi: number, maxFret = 12): FretPosition[] {
+export function findPositionsForMidi(
+  midi: number,
+  maxFret = 12,
+  semitoneOffset = 0
+): FretPosition[] {
   const positions: FretPosition[] = [];
   for (const s of STANDARD_STRINGS) {
-    const fret = midi - s.midi;
+    const fret = midi - (s.midi + semitoneOffset);
     if (fret >= 0 && fret <= maxFret) {
       positions.push({ string: s.stringNumber, fret });
     }
@@ -100,26 +128,21 @@ export function findPositionsForMidi(midi: number, maxFret = 12): FretPosition[]
   return positions;
 }
 
-/**
- * Pick the most likely fretboard position for a detected MIDI note,
- * optionally preferring proximity to an active target position (for lessons).
- */
 export function pickBestPositionForMidi(
   midi: number,
   preferredTarget?: { string: number; fret: number } | null,
-  maxFret = 12
+  maxFret = 12,
+  semitoneOffset = 0
 ): FretPosition | null {
-  const candidates = findPositionsForMidi(midi, maxFret);
+  const candidates = findPositionsForMidi(midi, maxFret, semitoneOffset);
   if (candidates.length === 0) return null;
 
   if (preferredTarget) {
-    // Exact match wins immediately
     const exact = candidates.find(
       (c) => c.string === preferredTarget.string && c.fret === preferredTarget.fret
     );
     if (exact) return exact;
 
-    // Otherwise prefer closest string + fret to the current hand position
     return candidates.sort((a, b) => {
       const distA =
         Math.abs(a.string - preferredTarget.string) * 2.5 +
@@ -131,7 +154,6 @@ export function pickBestPositionForMidi(
     })[0];
   }
 
-  // In free-play mode, prefer lower frets (first position 0..5)
   return candidates.sort((a, b) => a.fret - b.fret)[0];
 }
 

@@ -13,6 +13,7 @@ import {
   CHORD_LIBRARY,
   CHORD_PROGRESSIONS,
   analyzeChroma,
+  transposeChordDef,
   type GuitarChordDef,
 } from '../audio/chordEngine';
 import {
@@ -71,13 +72,13 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
     }
   }, [settings.guitarType]);
 
-  const visibleChords = useMemo(
-    () =>
+  const visibleChords = useMemo(() => {
+    const base =
       chordFilter === 'all'
         ? CHORD_LIBRARY
-        : CHORD_LIBRARY.filter((c) => (c.chordType ?? 'open') === chordFilter),
-    [chordFilter]
-  );
+        : CHORD_LIBRARY.filter((c) => (c.chordType ?? 'open') === chordFilter);
+    return base.map((c) => transposeChordDef(c, preset.tuningOffset));
+  }, [chordFilter, preset.tuningOffset]);
   const [progIndex, setProgIndex] = useState(0);
   const [progRunning, setProgRunning] = useState(false);
   const [progBpm, setProgBpm] = useState(CHORD_PROGRESSIONS[0].bpm);
@@ -96,13 +97,14 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
     [progId]
   );
 
-  const activeChord: GuitarChordDef = useMemo(() => {
+  const activeChord: GuitarChordDef & { shapeName: string } = useMemo(() => {
     const id =
       mode === 'progression'
         ? progression.chords[progIndex % progression.chords.length]
         : selectedChordId;
-    return CHORD_LIBRARY.find((c) => c.id === id) ?? CHORD_LIBRARY[0];
-  }, [mode, progression, progIndex, selectedChordId]);
+    const raw = CHORD_LIBRARY.find((c) => c.id === id) ?? CHORD_LIBRARY[0];
+    return transposeChordDef(raw, preset.tuningOffset);
+  }, [mode, progression, progIndex, selectedChordId, preset.tuningOffset]);
 
   useEffect(() => {
     setProgBpm(progression.bpm);
@@ -130,8 +132,11 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
     return () => window.clearInterval(id);
   }, [mode, progRunning, progBpm, settings.metronomeVolume]);
 
-  // Chromagram evaluation for active chord
-  const chromaEval = useMemo(() => analyzeChroma(frame.chroma), [frame.chroma]);
+  // Chromagram evaluation for active chord (transposed for Guitalele +5 when selected!)
+  const chromaEval = useMemo(
+    () => analyzeChroma(frame.chroma, preset.tuningOffset),
+    [frame.chroma, preset.tuningOffset]
+  );
   const targetChordScore = useMemo(
     () => chromaEval.scoreForChord(activeChord),
     [chromaEval, activeChord]
@@ -160,8 +165,13 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
 
   const detectedPos = useMemo(() => {
     if (frame.midi === null) return null;
-    return pickBestPositionForMidi(frame.midi, activeArpeggioStep, 12);
-  }, [frame.midi, activeArpeggioStep]);
+    return pickBestPositionForMidi(
+      frame.midi,
+      activeArpeggioStep,
+      12,
+      preset.tuningOffset
+    );
+  }, [frame.midi, activeArpeggioStep, preset.tuningOffset]);
 
   // Real-time detection loop for Strum, Progression, and Arpeggio modes
   useEffect(() => {
@@ -199,7 +209,11 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
     // Arpeggio string-by-string mode
     if (mode === 'arpeggio' && activeArpeggioStep && frame.frequency) {
       const targetFreq = midiToFrequency(
-        fretToMidi(activeArpeggioStep.string, activeArpeggioStep.fret)
+        fretToMidi(
+          activeArpeggioStep.string,
+          activeArpeggioStep.fret,
+          preset.tuningOffset
+        )
       );
       const cents = Math.abs(centsBetweenFrequencies(frame.frequency, targetFreq));
       if (cents <= settings.toleranceCents && frame.clarity >= settings.minClarity) {
@@ -240,7 +254,8 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
           st.string,
           st.fret,
           settings.referenceVolume * 0.75,
-          preset.synthTimbre
+          preset.synthTimbre,
+          preset.tuningOffset
         );
       }, idx * 35);
     });
@@ -604,6 +619,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
         showNoteNames={settings.showNoteNames}
         previewVolume={settings.referenceVolume}
         synthTimbre={preset.synthTimbre}
+        semitoneOffset={preset.tuningOffset}
       />
 
       {mode === 'arpeggio' && activeArpeggioStep && (

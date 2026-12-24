@@ -15,6 +15,7 @@ export interface LiveMentorFeedback {
 export function evaluateLiveMentorFeedback(params: {
   active: boolean;
   guitarType?: GuitarType;
+  semitoneOffset?: number;
   frame: PitchFrame;
   targetStep: NoteStep | null;
   detectedPosition: FretPosition | null;
@@ -26,6 +27,7 @@ export function evaluateLiveMentorFeedback(params: {
   const {
     active,
     guitarType = 'classical',
+    semitoneOffset = 0,
     frame,
     targetStep,
     detectedPosition,
@@ -43,7 +45,11 @@ export function evaluateLiveMentorFeedback(params: {
     };
   }
 
-  const targetNote = fretToNoteName(targetStep.string, targetStep.fret);
+  const targetNote = fretToNoteName(
+    targetStep.string,
+    targetStep.fret,
+    semitoneOffset
+  );
 
   if (!active) {
     return {
@@ -207,9 +213,11 @@ export function buildDailyMentorPlan(
           ? `Особое внимание на ${stats.topProblemNotes[0].noteName} (струна ${stats.topProblemNotes[0].string}, лад ${stats.topProblemNotes[0].fret}) — там чаще всего падала чистота.`
           : guitarType === 'classical'
             ? 'Подобрано под классическую гитару (нейлон, техника правой руки p-i-m-a).'
-            : guitarType === 'electric'
-              ? 'Подобрано под электрогитару (медиатор и расширенный гриф).'
-              : 'Следующий шаг в вашей программе обучения.',
+            : guitarType === 'guitalele'
+              ? 'Подобрано под гиталеле (строй A–D–G–C–E–A, компактный гриф и лёгкий перебор).'
+              : guitarType === 'electric'
+                ? 'Подобрано под электрогитару (медиатор и расширенный гриф).'
+                : 'Следующий шаг в вашей программе обучения.',
       actionTab: 'lessons',
       lessonId: nextLesson.id,
     });
