@@ -79,6 +79,24 @@ export class GuitarDb {
         steps_json TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS admin_auth (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        username TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        salt TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token_hash TEXT PRIMARY KEY,
+        username TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires
+        ON auth_sessions (expires_at);
     `);
   }
 
@@ -428,6 +446,72 @@ export class GuitarDb {
   deleteCustomSong(id: string): boolean {
     const res = this.db.prepare('DELETE FROM custom_songs WHERE id = ?').run(id);
     return Number(res.changes) > 0;
+  }
+
+  // ---- Admin Auth & Sessions ----
+  getAdminAuth(): { username: string; passwordHash: string; salt: string } | null {
+    const row = this.db
+      .prepare('SELECT username, password_hash, salt FROM admin_auth WHERE id = 1')
+      .get() as { username: string; password_hash: string; salt: string } | undefined;
+    if (!row) return null;
+    return {
+      username: row.username,
+      passwordHash: row.password_hash,
+      salt: row.salt,
+    };
+  }
+
+  setAdminAuth(username: string, passwordHash: string, salt: string): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO admin_auth (id, username, password_hash, salt, updated_at)
+         VALUES (1, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           username = excluded.username,
+           password_hash = excluded.password_hash,
+           salt = excluded.salt,
+           updated_at = excluded.updated_at`
+      )
+      .run(username.trim() || 'admin', passwordHash, salt, now);
+  }
+
+  resetAdminAuth(): void {
+    this.db.prepare('DELETE FROM admin_auth').run();
+    this.db.prepare('DELETE FROM auth_sessions').run();
+  }
+
+  createAuthSession(tokenHash: string, username: string, ttlDays = 30): void {
+    const now = new Date();
+    const expires = new Date(now.getTime() + ttlDays * 24 * 60 * 60 * 1000);
+    // Prune expired sessions opportunistically
+    this.db
+      .prepare('DELETE FROM auth_sessions WHERE expires_at <= ?')
+      .run(now.toISOString());
+    this.db
+      .prepare(
+        `INSERT INTO auth_sessions (token_hash, username, expires_at, created_at)
+         VALUES (?, ?, ?, ?)`
+      )
+      .run(tokenHash, username, expires.toISOString(), now.toISOString());
+  }
+
+  getAuthSession(tokenHash: string): { username: string } | null {
+    const now = new Date().toISOString();
+    const row = this.db
+      .prepare(
+        'SELECT username FROM auth_sessions WHERE token_hash = ? AND expires_at > ?'
+      )
+      .get(tokenHash, now) as { username: string } | undefined;
+    return row ? { username: row.username } : null;
+  }
+
+  deleteAuthSession(tokenHash: string): void {
+    this.db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  deleteAllAuthSessions(): void {
+    this.db.prepare('DELETE FROM auth_sessions').run();
   }
 }
 

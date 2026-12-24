@@ -1,22 +1,63 @@
-import React from 'react';
-import { ShieldCheck, Download, Smartphone, ExternalLink } from 'lucide-react';
+import React, { useState } from 'react';
+import { ShieldCheck, Download, Smartphone, ExternalLink, KeyRound, LogOut } from 'lucide-react';
 import type { GuitarType, ServerInfo, UserSettings } from '../../../shared/types';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
+import { api } from '../api/client';
 
 interface SettingsViewProps {
   settings: UserSettings;
   serverInfo: ServerInfo | null;
+  username: string | null;
   onSelectGuitarType: (guitarType: GuitarType) => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
+  onLogout: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   serverInfo,
+  username,
   onSelectGuitarType,
   onUpdateSettings,
+  onLogout,
 }) => {
   const activePreset = INSTRUMENT_PRESETS[settings.guitarType];
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passMsg, setPassMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [changingPass, setChangingPass] = useState(false);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassMsg(null);
+    if (newPassword.length < 6) {
+      setPassMsg({ type: 'err', text: 'Новый пароль должен быть не короче 6 символов.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPassMsg({ type: 'err', text: 'Новые пароли не совпадают.' });
+      return;
+    }
+    setChangingPass(true);
+    try {
+      await api.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPassMsg({
+        type: 'ok',
+        text: 'Пароль обновлён! Сессии на других устройствах завершены.',
+      });
+    } catch (err) {
+      setPassMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Не удалось сменить пароль',
+      });
+    } finally {
+      setChangingPass(false);
+    }
+  };
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       {/* Main trainer & audio settings */}
@@ -255,6 +296,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <ExternalLink className="w-4 h-4 text-sky-400" />
             Открыть пошаговую инструкцию iOS / Android
           </a>
+        </div>
+
+        {/* Security & Admin Password Card */}
+        <div className="pt-4 mt-4 border-t border-slate-800 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-emerald-400" />
+              <h4 className="text-sm font-bold text-white">
+                Пароль администратора ({username || 'admin'})
+              </h4>
+            </div>
+            <button
+              onClick={onLogout}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Выйти
+            </button>
+          </div>
+
+          <form onSubmit={handleChangePassword} className="space-y-2.5">
+            <input
+              type="password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="Текущий пароль"
+              autoComplete="current-password"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Новый пароль (мин. 6)"
+                autoComplete="new-password"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Повторите новый пароль"
+                autoComplete="new-password"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            {passMsg && (
+              <p
+                className={`text-xs ${
+                  passMsg.type === 'ok' ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {passMsg.text}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={changingPass}
+              className="w-full rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+            >
+              {changingPass ? 'Сохранение...' : 'Сменить пароль администратора'}
+            </button>
+          </form>
+          <p className="text-[11px] text-slate-500">
+            Если забыли пароль: запустите контейнер с <code>RESET_AUTH=true</code>, чтобы сбросить пароль и задать новый при входе.
+          </p>
         </div>
       </div>
     </div>

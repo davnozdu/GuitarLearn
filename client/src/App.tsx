@@ -10,9 +10,11 @@ import {
   Zap,
   Layers,
   Timer,
+  LogOut,
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
+  type AuthStatus,
   type GuitarType,
   type Lesson,
   type ProgressStats,
@@ -35,6 +37,7 @@ import { ProgressView } from './components/ProgressView';
 import { SongsView } from './components/SongsView';
 import { SettingsView } from './components/SettingsView';
 import { PrePracticeTunerModal } from './components/PrePracticeTunerModal';
+import { AuthGate } from './components/AuthGate';
 
 type TabId =
   | 'lessons'
@@ -64,6 +67,7 @@ const TABS: {
 ];
 
 export function App() {
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('lessons');
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [stats, setStats] = useState<ProgressStats | null>(null);
@@ -103,8 +107,28 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void refreshData();
+    api
+      .getAuthStatus()
+      .then((status) => {
+        setAuthStatus(status);
+        if (status.authenticated) {
+          void refreshData();
+        }
+      })
+      .catch(() => {
+        setAuthStatus({ setupRequired: false, authenticated: false, username: null });
+      });
   }, [refreshData]);
+
+  const handleLogout = useCallback(async () => {
+    audio.stop();
+    try {
+      await api.logout();
+    } catch {
+      // ignore
+    }
+    setAuthStatus({ setupRequired: false, authenticated: false, username: null });
+  }, [audio]);
 
   const handleUpdateSettings = useCallback(async (patch: Partial<UserSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -178,6 +202,27 @@ export function App() {
     setActiveTab('lessons');
   };
 
+  // Auth Gate: first-run admin setup or login screen
+  if (!authStatus) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-sm text-slate-400">
+        Загрузка GuitarLearn...
+      </div>
+    );
+  }
+
+  if (authStatus.setupRequired || !authStatus.authenticated) {
+    return (
+      <AuthGate
+        setupRequired={authStatus.setupRequired}
+        onAuthenticated={(nextStatus) => {
+          setAuthStatus(nextStatus);
+          void refreshData();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col">
       {/* Top Navbar */}
@@ -216,6 +261,13 @@ export function App() {
                 </button>
               );
             })}
+            <button
+              onClick={() => void handleLogout()}
+              className="ml-1 inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-400 hover:text-rose-300 hover:bg-slate-900 transition cursor-pointer shrink-0"
+              title="Выйти из аккаунта"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </nav>
         </div>
       </header>
@@ -335,8 +387,10 @@ export function App() {
           <SettingsView
             settings={settings}
             serverInfo={serverInfo}
+            username={authStatus.username}
             onSelectGuitarType={(gt) => void handleSelectGuitarType(gt)}
             onUpdateSettings={handleUpdateSettings}
+            onLogout={() => void handleLogout()}
           />
         )}
       </main>

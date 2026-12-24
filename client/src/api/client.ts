@@ -1,4 +1,5 @@
 import type {
+  AuthStatus,
   CreateSessionPayload,
   GuitarProParseResult,
   Lesson,
@@ -11,6 +12,7 @@ import type {
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
+    credentials: 'same-origin',
     ...init,
     headers: {
       ...(init?.body && !(init.body instanceof FormData)
@@ -20,13 +22,43 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     },
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => res.statusText);
-    throw new Error(`HTTP ${res.status}: ${text}`);
+    let msg = res.statusText;
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data?.error) msg = data.error;
+    } catch {
+      const text = await res.text().catch(() => '');
+      if (text) msg = text;
+    }
+    throw new Error(msg || `HTTP ${res.status}`);
   }
   return res.json() as Promise<T>;
 }
 
 export const api = {
+  // Auth
+  getAuthStatus: () => requestJson<AuthStatus>('/api/auth/status'),
+  setupAdmin: (username: string, password: string) =>
+    requestJson<AuthStatus>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  login: (username: string, password: string) =>
+    requestJson<AuthStatus>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () =>
+    requestJson<{ ok: boolean }>('/api/auth/logout', {
+      method: 'POST',
+    }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    requestJson<{ ok: boolean }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  // App data
   getServerInfo: () => requestJson<ServerInfo>('/api/server-info'),
   getSettings: () => requestJson<UserSettings>('/api/settings'),
   saveSettings: (patch: Partial<UserSettings>) =>

@@ -8,7 +8,12 @@ import { GuitarDb } from './db.js';
 import { parseGuitarProBytes } from './gpImporter.js';
 import type { AppConfig } from './config.js';
 
-describe('GuitarLearn API', () => {
+function extractCookieHeader(setCookie: string | string[] | undefined): string {
+  const raw = Array.isArray(setCookie) ? setCookie[0] : setCookie || '';
+  return raw.split(';')[0];
+}
+
+describe('GuitarLearn API & Auth', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guitarlearn-test-'));
   const config: AppConfig = {
     version: '1.0.0',
@@ -28,26 +33,83 @@ describe('GuitarLearn API', () => {
   fs.mkdirSync(config.songsDir, { recursive: true });
 
   const db = new GuitarDb(config.dbPath);
+  let sessionCookie = '';
 
   after(() => {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('returns health and persists user settings', async () => {
+  it('requires first-run admin setup and protects API routes', async () => {
     const app = await buildAppServer(config, db);
 
+    // Health stays public for Docker HEALTHCHECK
     const health = await app.inject({ method: 'GET', url: '/api/health' });
     assert.equal(health.statusCode, 200);
     assert.equal(health.json().ok, true);
 
-    const initial = await app.inject({ method: 'GET', url: '/api/settings' });
+    // Protected route blocked before setup
+    const unauth = await app.inject({ method: 'GET', url: '/api/settings' });
+    assert.equal(unauth.statusCode, 401);
+
+    // Auth status reports setupRequired: true
+    const status0 = await app.inject({ method: 'GET', url: '/api/auth/status' });
+    assert.equal(status0.json().setupRequired, true);
+    assert.equal(status0.json().authenticated, false);
+
+    // Setup admin password
+    const setupRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/setup',
+      payload: { username: 'admin', password: 'secret123' },
+    });
+    assert.equal(setupRes.statusCode, 201);
+    assert.equal(setupRes.json().authenticated, true);
+    sessionCookie = extractCookieHeader(setupRes.headers['set-cookie']);
+    assert.ok(sessionCookie.startsWith('gl_session='));
+
+    // Second setup attempt must be rejected with 409
+    const setupAgain = await app.inject({
+      method: 'POST',
+      url: '/api/auth/setup',
+      payload: { username: 'hacker', password: 'password999' },
+    });
+    assert.equal(setupAgain.statusCode, 409);
+
+    // Login rejects wrong password and succeeds with right password
+    const badLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'admin', password: 'wrong' },
+    });
+    assert.equal(badLogin.statusCode, 401);
+
+    const goodLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'admin', password: 'secret123' },
+    });
+    assert.equal(goodLogin.statusCode, 200);
+    sessionCookie = extractCookieHeader(goodLogin.headers['set-cookie']);
+
+    await app.close();
+  });
+
+  it('persists user settings when authenticated', async () => {
+    const app = await buildAppServer(config, db);
+
+    const initial = await app.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: { cookie: sessionCookie },
+    });
     assert.equal(initial.statusCode, 200);
     assert.equal(initial.json().leftHanded, false);
 
     const updated = await app.inject({
       method: 'PUT',
       url: '/api/settings',
+      headers: { cookie: sessionCookie },
       payload: { leftHanded: true, defaultBpm: 90, inputChannel: 'right' },
     });
     assert.equal(updated.statusCode, 200);
@@ -64,6 +126,7 @@ describe('GuitarLearn API', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/sessions',
+      headers: { cookie: sessionCookie },
       payload: {
         lessonId: 'open-strings',
         lessonTitle: 'Открытые струны',
@@ -91,23 +154,29 @@ describe('GuitarLearn API', () => {
     });
     assert.equal(res.statusCode, 201);
 
-    const stats = await app.inject({ method: 'GET', url: '/api/stats' });
+    const stats = await app.inject({
+      method: 'GET',
+      url: '/api/stats',
+      headers: { cookie: sessionCookie },
+    });
     assert.equal(stats.statusCode, 200);
     const body = stats.json();
     assert.equal(body.totalSessions, 1);
     assert.equal(body.streakDays, 1);
     assert.equal(body.completedLessonIds.includes('open-strings'), true);
+    assert.equal(body.bestBpmByLesson['open-strings'], 72);
     assert.equal(body.topProblemNotes[0].noteName, 'F2');
 
     await app.close();
   });
 
-  it('creates and deletes custom songs', async () => {
+  it('creates and deletes custom songs and supports password change + logout', async () => {
     const app = await buildAppServer(config, db);
 
     const created = await app.inject({
       method: 'POST',
       url: '/api/songs',
+      headers: { cookie: sessionCookie },
       payload: {
         title: 'Мой первый рифф',
         subtitle: 'Простая мелодия на 6-й струне',
@@ -126,11 +195,59 @@ describe('GuitarLearn API', () => {
     assert.equal(created.statusCode, 201);
     const id = created.json().id;
 
-    const list = await app.inject({ method: 'GET', url: '/api/songs' });
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/songs',
+      headers: { cookie: sessionCookie },
+    });
     assert.equal(list.json().length, 1);
 
-    const del = await app.inject({ method: 'DELETE', url: `/api/songs/${id}` });
+    const del = await app.inject({
+      method: 'DELETE',
+      url: `/api/songs/${id}`,
+      headers: { cookie: sessionCookie },
+    });
     assert.equal(del.statusCode, 200);
+
+    // Change password
+    const change = await app.inject({
+      method: 'POST',
+      url: '/api/auth/change-password',
+      headers: { cookie: sessionCookie },
+      payload: { currentPassword: 'secret123', newPassword: 'newpassword456' },
+    });
+    assert.equal(change.statusCode, 200);
+    const refreshedCookie = extractCookieHeader(change.headers['set-cookie']);
+
+    // Old cookie invalidated, new cookie works
+    const oldCheck = await app.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: { cookie: sessionCookie },
+    });
+    assert.equal(oldCheck.statusCode, 401);
+
+    const newCheck = await app.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: { cookie: refreshedCookie },
+    });
+    assert.equal(newCheck.statusCode, 200);
+
+    // Logout clears session
+    const logout = await app.inject({
+      method: 'POST',
+      url: '/api/auth/logout',
+      headers: { cookie: refreshedCookie },
+    });
+    assert.equal(logout.statusCode, 200);
+
+    const afterLogout = await app.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: { cookie: refreshedCookie },
+    });
+    assert.equal(afterLogout.statusCode, 401);
 
     await app.close();
   });

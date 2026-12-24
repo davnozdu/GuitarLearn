@@ -155,6 +155,12 @@ export interface ServerInfo {
   qrDataUrl?: string;
 }
 
+export interface AuthStatus {
+  setupRequired: boolean;
+  authenticated: boolean;
+  username: string | null;
+}
+
 export interface GuitarProTrackSummary {
   index: number;
   name: string;

@@ -17,6 +17,7 @@ import { registerSettingsRoutes } from './routes/settings.js';
 import { registerSessionRoutes } from './routes/sessions.js';
 import { registerRecordingRoutes } from './routes/recordings.js';
 import { registerSongRoutes } from './routes/songs.js';
+import { registerAuthRoutesAndGuard } from './routes/auth.js';
 
 export async function buildAppServer(
   config: AppConfig,
@@ -34,6 +35,9 @@ export async function buildAppServer(
       fileSize: 30 * 1024 * 1024, // 30 MB max recording upload
     },
   });
+
+  // Authentication routes & global /api/* session guard
+  await registerAuthRoutesAndGuard(app, db);
 
   // Health & Server info
   app.get('/api/health', async () => ({ ok: true, version: config.version }));
@@ -88,6 +92,12 @@ export async function buildAppServer(
 async function start(): Promise<void> {
   const config = loadConfig();
   const db = new GuitarDb(config.dbPath);
+
+  // Emergency self-hosted password reset via RESET_AUTH=true env variable
+  if ((process.env.RESET_AUTH ?? '').toLowerCase() === 'true') {
+    db.resetAdminAuth();
+    console.log('[GuitarLearn] RESET_AUTH=true: admin password cleared, first-run setup enabled.');
+  }
 
   const tlsReady = config.enableTls && hasTlsCerts(config);
 
