@@ -34,6 +34,75 @@ function normalizeEndpoint(baseUrl: string): string {
   return `${trimmed}/chat/completions`;
 }
 
+function normalizeModelsEndpoint(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (trimmed.endsWith('/chat/completions')) {
+    return trimmed.replace(/\/chat\/completions$/, '/models');
+  }
+  if (trimmed.endsWith('/models')) return trimmed;
+  return `${trimmed}/models`;
+}
+
+async function fetchAvailableModels(
+  baseUrl: string,
+  apiKey: string
+): Promise<string[]> {
+  if (!baseUrl.trim()) {
+    throw new Error('Укажите Base URL для загрузки списка моделей.');
+  }
+
+  const headers: Record<string, string> = {};
+  if (apiKey.trim()) {
+    headers.Authorization = `Bearer ${apiKey.trim()}`;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+
+  try {
+    // 1. Standard OpenAI-compatible GET /v1/models (works for Ollama Cloud, Ollama local, DeepSeek, OpenAI, OpenRouter)
+    const modelsUrl = normalizeModelsEndpoint(baseUrl);
+    const res = await fetch(modelsUrl, { headers, signal: controller.signal });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        data?: { id?: string }[];
+        models?: { name?: string; model?: string; id?: string }[];
+      };
+      const ids = [
+        ...(data.data ?? []).map((m) => m.id || ''),
+        ...(data.models ?? []).map((m) => m.name || m.model || m.id || ''),
+      ].filter(Boolean);
+      if (ids.length > 0) {
+        return Array.from(new Set(ids)).sort((a, b) => a.localeCompare(b));
+      }
+    }
+
+    // 2. Fallback: native Ollama GET /api/tags
+    const parsedOrigin = new URL(baseUrl).origin;
+    const tagsRes = await fetch(`${parsedOrigin}/api/tags`, {
+      headers,
+      signal: controller.signal,
+    });
+    if (tagsRes.ok) {
+      const data = (await tagsRes.json()) as {
+        models?: { name?: string; model?: string }[];
+      };
+      const ids = (data.models ?? [])
+        .map((m) => m.name || m.model || '')
+        .filter(Boolean);
+      if (ids.length > 0) {
+        return Array.from(new Set(ids)).sort((a, b) => a.localeCompare(b));
+      }
+    }
+
+    throw new Error(
+      `Не удалось загрузить модели (HTTP ${res.status}). Проверьте Base URL и API-ключ.`
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function callChatCompletion(
   cfg: StoredAiConfig,
   messages: { role: 'system' | 'user'; content: string }[],
@@ -55,7 +124,7 @@ async function callChatCompletion(
     model: cfg.model.trim(),
     messages,
     temperature: cfg.temperature ?? 0.5,
-    max_tokens: options?.maxTokens ?? 1100,
+    max_tokens: options?.maxTokens ?? 1500,
     stream: false,
   };
   if (options?.jsonMode) {
@@ -152,6 +221,27 @@ export async function registerAiRoutes(
     });
     return toPublicAiConfig(saved);
   });
+
+  // Live model discovery from OpenAI / Ollama / DeepSeek endpoint
+  app.post<{ Body: { baseUrl?: string; apiKey?: string } }>(
+    '/api/ai/models',
+    async (req, reply) => {
+      const saved = db.getAiConfig();
+      const baseUrl = req.body?.baseUrl?.trim() || saved.baseUrl;
+      const apiKey = req.body?.apiKey?.trim() || saved.apiKey;
+      try {
+        const models = await fetchAvailableModels(baseUrl, apiKey);
+        return { models };
+      } catch (err) {
+        return reply.code(400).send({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Не удалось получить список моделей.',
+        });
+      }
+    }
+  );
 
   // Test LLM connectivity
   app.post('/api/ai/test', async (_req, reply) => {

@@ -135,6 +135,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
+  fetchAiModels: (override?: { baseUrl?: string; apiKey?: string }) =>
+    requestJson<{ models: string[] }>('/api/ai/models', {
+      method: 'POST',
+      body: JSON.stringify(override ?? {}),
+    }),
   testAiConnection: () =>
     requestJson<{ ok: boolean; latencyMs: number; model: string; reply: string }>(
       '/api/ai/test',
