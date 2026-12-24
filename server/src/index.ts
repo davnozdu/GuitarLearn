@@ -7,10 +7,12 @@ import fastifyStatic from '@fastify/static';
 import { loadConfig, type AppConfig } from './config.js';
 import { GuitarDb } from './db.js';
 import {
+  buildAppleMobileConfig,
   getCertPaths,
   getServerInfo,
   hasCaCert,
   hasTlsCerts,
+  pemToDerBuffer,
   renderCertSetupHtml,
 } from './certs.js';
 import { registerSettingsRoutes } from './routes/settings.js';
@@ -45,7 +47,8 @@ export async function buildAppServer(
     return getServerInfo(config, req.headers.host);
   });
 
-  // Local Root CA download endpoint (proper MIME type for iOS/Android/macOS/Windows)
+  // Local Root CA download endpoints:
+  // 1) PEM .crt (Android, Windows, Linux)
   app.get('/certs/guitarlearn-ca.crt', async (_req, reply) => {
     const { caCert } = getCertPaths(config);
     if (!fs.existsSync(caCert)) {
@@ -54,6 +57,29 @@ export async function buildAppServer(
     reply.header('Content-Type', 'application/x-x509-ca-cert');
     reply.header('Content-Disposition', 'attachment; filename="guitarlearn-ca.crt"');
     return reply.send(fs.readFileSync(caCert));
+  });
+
+  // 2) DER .cer (alternative binary format for older Android/Windows/macOS)
+  app.get('/certs/guitarlearn-ca.cer', async (_req, reply) => {
+    const { caCert } = getCertPaths(config);
+    if (!fs.existsSync(caCert)) {
+      return reply.code(404).send({ error: 'CA certificate not generated' });
+    }
+    const der = pemToDerBuffer(fs.readFileSync(caCert, 'utf8'));
+    reply.header('Content-Type', 'application/pkix-cert');
+    reply.header('Content-Disposition', 'attachment; filename="guitarlearn-ca.cer"');
+    return reply.send(der);
+  });
+
+  // 3) Native Apple Configuration Profile (.mobileconfig) for 1-click install on iOS & macOS
+  app.get('/certs/guitarlearn-ca.mobileconfig', async (_req, reply) => {
+    const { caCert } = getCertPaths(config);
+    if (!fs.existsSync(caCert)) {
+      return reply.code(404).send({ error: 'CA certificate not generated' });
+    }
+    const profile = buildAppleMobileConfig(fs.readFileSync(caCert, 'utf8'));
+    reply.header('Content-Type', 'application/x-apple-aspen-config');
+    return reply.send(profile);
   });
 
   // Mobile / LAN HTTPS onboarding wizard

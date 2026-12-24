@@ -284,13 +284,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="flex flex-col gap-2">
           {serverInfo?.caCertAvailable && (
-            <a
-              href={serverInfo.caCertUrl}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
-            >
-              <Download className="w-4 h-4" />
-              Скачать локальный CA-сертификат (.crt)
-            </a>
+            <>
+              <a
+                href="/certs/guitarlearn-ca.mobileconfig"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+              >
+                <Download className="w-4 h-4" />
+                Профиль Apple (iPhone / iPad / Mac)
+              </a>
+              <a
+                href={serverInfo.caCertUrl}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+              >
+                <Download className="w-4 h-4" />
+                Сертификат Android / Windows (.crt)
+              </a>
+            </>
           )}
           <a
             href="/setup-mobile"
