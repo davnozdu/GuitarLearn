@@ -14,6 +14,9 @@ import { getReferenceSoundingUntil } from './synth';
 export interface PitchFrame {
   active: boolean;
   rms: number;             // 0..1 signal level for VU meter & string vibration
+  /** Громкость и пик самого входа, без программного усиления (для калибровки) */
+  rawRms: number;
+  rawPeak: number;
   frequency: number | null;
   clarity: number;         // 0..1 harmonic purity (drops when buzzing/muted)
   midi: number | null;
@@ -58,6 +61,12 @@ function downsampleWaveform(buf: Float32Array, points = WAVEFORM_POINTS): number
     out[i] = Math.max(-1, Math.min(1, val * 2.2));
   }
   return out;
+}
+
+function peakOf(buf: Float32Array): number {
+  let peak = 0;
+  for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+  return peak;
 }
 
 function rmsOf(buf: Float32Array, from: number): number {
@@ -443,6 +452,8 @@ export class GuitarAudioEngine {
 
     const base = {
       rms,
+      rawRms: rms / this.inputGain,
+      rawPeak: peakOf(this.timeBuffer) / this.inputGain,
       waveform,
       onsetId: this.onsetId,
       struckMidi: this.struckMidi,
@@ -592,6 +603,17 @@ export class GuitarAudioEngine {
   }
 
   /** Returns true if browser confirmed noiseSuppression is disabled on active mic track */
+  /** Название фактически открытого входа: по нему выбирается профиль калибровки */
+  getInputLabel(): string {
+    return this.stream?.getAudioTracks()[0]?.label ?? '';
+  }
+
+  /** Система всё ещё обрабатывает звук, хотя мы просили этого не делать */
+  isInputProcessed(): boolean {
+    const s = this.stream?.getAudioTracks()[0]?.getSettings?.();
+    return Boolean(s && (s.autoGainControl || s.noiseSuppression || s.echoCancellation));
+  }
+
   isBrowserNoiseSuppressionOff(): boolean | null {
     const track = this.stream?.getAudioTracks()[0];
     if (!track?.getSettings) return null;
