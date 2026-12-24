@@ -238,4 +238,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  analyzePostureSnapshot: (payload: {
+    imageDataUrl: string;
+    metricsSummary: string;
+  }) =>
+    requestJson<AiAnalysisResponse>('/api/ai/analyze-posture', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

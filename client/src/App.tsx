@@ -18,6 +18,7 @@ import {
   Map as MapIcon,
   Gamepad2,
   Mic2,
+  Camera,
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
@@ -53,6 +54,7 @@ import { AnimatedCoach } from './components/AnimatedCoach';
 import { ProgressView } from './components/ProgressView';
 import { SongsView } from './components/SongsView';
 import { KaraokeView } from './components/KaraokeView';
+import { PostureCoachView } from './components/PostureCoachView';
 import { SettingsView } from './components/SettingsView';
 import { PrePracticeTunerModal } from './components/PrePracticeTunerModal';
 import { AuthGate } from './components/AuthGate';
@@ -70,6 +72,7 @@ type TabId =
   | 'tuner'
   | 'metronome'
   | 'freeplay'
+  | 'posture'
   | 'progress'
   | 'settings';
 
@@ -111,6 +114,7 @@ const TOOLS_SUBTABS: {
   { id: 'tuner', label: 'Тюнер', hint: 'Настройка всех 6 струн', icon: Gauge },
   { id: 'metronome', label: 'Метроном и грувы', hint: 'Ритм и барабаны', icon: Timer },
   { id: 'freeplay', label: 'Свободная игра', hint: 'Гаммы, лупер, осциллограф и запись', icon: Waves },
+  { id: 'posture', label: 'Постановка рук', hint: 'Умное зеркало: анализ кистей и осанки на устройстве', icon: Camera },
 ];
 
 const SONGS_SUBTABS: {
@@ -135,7 +139,7 @@ function getSectionForTab(tab: TabId): SectionId {
   ) {
     return 'learn';
   }
-  if (tab === 'tuner' || tab === 'metronome' || tab === 'freeplay') return 'tools';
+  if (tab === 'tuner' || tab === 'metronome' || tab === 'freeplay' || tab === 'posture') return 'tools';
   if (tab === 'songs' || tab === 'karaoke') return 'songs';
   if (tab === 'progress') return 'progress';
   return 'settings';
@@ -598,6 +602,15 @@ export function App() {
             onStartRecording={audio.startRecording}
             onStopRecording={audio.stopRecording}
             onRecordingSaved={() => void refreshData()}
+          />
+        )}
+
+        {activeTab === 'posture' && (
+          <PostureCoachView
+            frame={audio.frame}
+            connected={audio.connected}
+            settings={settings}
+            onConnectMic={() => void audio.start()}
           />
         )}
 

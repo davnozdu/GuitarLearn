@@ -7,6 +7,15 @@ RUN npm --prefix client ci
 COPY client ./client
 RUN npm --prefix client run build
 
+# Bundle on-device MediaPipe WASM runtime & lightweight Hand + Pose models right into the image
+# so Posture Coach works 100% locally in LAN without external internet dependencies!
+RUN mkdir -p /app/client/dist/mediapipe/wasm /app/client/dist/mediapipe/models \
+ && cp /app/client/node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_* /app/client/dist/mediapipe/wasm/ \
+ && wget -qO /app/client/dist/mediapipe/models/hand_landmarker.task \
+      "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" \
+ && wget -qO /app/client/dist/mediapipe/models/pose_landmarker_lite.task \
+      "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
+
 # Stage 2: Build Fastify TypeScript backend
 FROM node:24-alpine AS server-builder
 WORKDIR /app

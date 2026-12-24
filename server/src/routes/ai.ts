@@ -103,9 +103,16 @@ async function fetchAvailableModels(
   }
 }
 
+type ChatMessageContent =
+  | string
+  | (
+      | { type: 'text'; text: string }
+      | { type: 'image_url'; image_url: { url: string } }
+    )[];
+
 async function callChatCompletion(
   cfg: StoredAiConfig,
-  messages: { role: 'system' | 'user'; content: string }[],
+  messages: { role: 'system' | 'user'; content: ChatMessageContent }[],
   options?: { jsonMode?: boolean; maxTokens?: number }
 ): Promise<string> {
   if (!cfg.baseUrl?.trim() || !cfg.model?.trim()) {
@@ -499,6 +506,80 @@ export async function registerAiRoutes(
     } catch (err) {
       return reply.code(502).send({
         error: err instanceof Error ? err.message : 'Ошибка генерации песни через ИИ',
+      });
+    }
+  });
+
+  // Multimodal Vision Posture Snapshot Analysis (optional deep coach review via user's Vision LLM)
+  app.post<{
+    Body: {
+      imageDataUrl?: string;
+      metricsSummary?: string;
+    };
+  }>('/api/ai/analyze-posture', async (req, reply) => {
+    const cfg = db.getAiConfig();
+    if (!cfg.enabled) {
+      return reply.code(400).send({
+        error:
+          'ИИ-наставник выключен. Включите его в «Настройках» (для фото нужна Vision-модель, например qwen2.5vl / gemma3 / gpt-4o-mini).',
+      });
+    }
+
+    const imageDataUrl = req.body?.imageDataUrl ?? '';
+    if (!imageDataUrl.startsWith('data:image/')) {
+      return reply.code(400).send({ error: 'Нужен кадр с камеры (imageDataUrl).' });
+    }
+
+    const settings = db.getSettings();
+    const metricsSummary = (req.body?.metricsSummary ?? '').slice(0, 600);
+
+    try {
+      const raw = await callChatCompletion(
+        cfg,
+        [
+          {
+            role: 'system',
+            content:
+              'Ты добрый опытный преподаватель гитары для начинающих. Оцени фото ученика с гитарой. Пиши строго по-русски и верни ТОЛЬКО JSON: { "summary": "2-3 предложения общей оценки посадки и рук", "strengths": ["что уже хорошо"], "focusAreas": ["1-3 конкретных совета как сгруппировать кисть/пальцы/посадку"], "nextSteps": ["1-2 простых шага прямо сейчас"] }.',
+          },
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `Инструмент: ${settings.guitarType}, левша: ${settings.leftHanded ? 'да' : 'нет'}.\nЛокальные замеры скелета рук: ${metricsSummary || 'нет'}.\nПодскажи, правильно ли стоят руки, запястье, большой палец и посадка, и как лучше сгруппировать пальцы.`,
+              },
+              {
+                type: 'image_url',
+                image_url: { url: imageDataUrl },
+              },
+            ],
+          },
+        ],
+        { jsonMode: true, maxTokens: 650 }
+      );
+
+      const parsed = extractJsonObject<{
+        summary?: string;
+        strengths?: string[];
+        focusAreas?: string[];
+        nextSteps?: string[];
+      }>(raw);
+
+      const result: AiAnalysisResponse = {
+        summary: parsed.summary || 'Кадр проанализирован.',
+        strengths: Array.isArray(parsed.strengths) ? parsed.strengths.slice(0, 4) : [],
+        focusAreas: Array.isArray(parsed.focusAreas) ? parsed.focusAreas.slice(0, 4) : [],
+        nextSteps: Array.isArray(parsed.nextSteps) ? parsed.nextSteps.slice(0, 3) : [],
+        modelUsed: cfg.model,
+      };
+      return result;
+    } catch (err) {
+      return reply.code(502).send({
+        error:
+          err instanceof Error
+            ? `Ошибка Vision-анализа (${cfg.model} должна поддерживать изображения): ${err.message}`
+            : 'Ошибка Vision-анализа кадра',
       });
     }
   });
