@@ -52,9 +52,6 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const modelsRef = useRef<VisionModels | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,21 +69,19 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
+    // Ресурсы принадлежат этому запуску: отменённый не должен закрыть камеру следующего
+    let models: VisionModels | null = null;
+    let stream: MediaStream | null = null;
+    let raf: number | null = null;
 
     const cleanup = () => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
-      if (videoRef.current) {
-        videoRef.current.srcObject = null;
-      }
-      modelsRef.current?.close();
-      modelsRef.current = null;
+      if (raf !== null) cancelAnimationFrame(raf);
+      raf = null;
+      stream?.getTracks().forEach((t) => t.stop());
+      if (stream && videoRef.current?.srcObject === stream) videoRef.current.srcObject = null;
+      stream = null;
+      models?.close();
+      models = null;
     };
 
     const init = async () => {
@@ -96,8 +91,7 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Камера недоступна (нужен HTTPS).');
         }
-        const models = await loadVisionModels({ withPose: false });
-        modelsRef.current = models;
+        models = await loadVisionModels({ withPose: false });
         const stabilizer = new PostureStabilizer();
         const throttle = new DetectionThrottle();
 
@@ -106,27 +100,26 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
           return;
         }
 
-        const stream = await navigator.mediaDevices.getUserMedia({
+        stream = await navigator.mediaDevices.getUserMedia({
           video: { width: { ideal: 480 }, height: { ideal: 270 }, facingMode: 'user' },
           audio: false,
         });
         if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
           cleanup();
           return;
         }
 
-        streamRef.current = stream;
         const v = videoRef.current;
         if (v) {
           v.srcObject = stream;
           await v.play();
         }
+        if (cancelled) return;
         setLoading(false);
 
         let lastTime = -1;
         const loop = () => {
-          rafRef.current = requestAnimationFrame(loop);
+          raf = requestAnimationFrame(loop);
           const video = videoRef.current;
           const canvas = canvasRef.current;
           if (!video || !canvas || video.readyState < 2 || video.videoWidth === 0) return;
@@ -141,7 +134,7 @@ export const HandMonitorPip: React.FC<HandMonitorPipProps> = ({
           if (!ctx) return;
 
           const nowMs = performance.now();
-          const res = modelsRef.current?.hand.detectForVideo(video, nowMs);
+          const res = models?.hand.detectForVideo(video, nowMs);
           throttle.done(nowMs, performance.now());
           const hands = (res?.landmarks ?? []) as Landmark3D[][];
           const assigned = assignGuitarHands(

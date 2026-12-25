@@ -129,7 +129,7 @@ export const AnimatedCoach: React.FC<AnimatedCoachProps> = ({
   const activeMsg = messages[tipIndex % messages.length];
 
   return (
-    <div className="fixed bottom-20 md:bottom-5 right-4 z-40 flex flex-col items-end gap-2.5 max-w-[330px]">
+    <div className="fixed app-coach z-40 flex flex-col items-end gap-2.5 max-w-[330px]">
       {/* Expanded Speech Bubble Card */}
       {expanded && (
         <div className="rounded-3xl border border-emerald-500/40 bg-slate-900/95 backdrop-blur-xl p-4 shadow-2xl shadow-black/60 space-y-3 coach-pop-in">

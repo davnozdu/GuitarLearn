@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MissDetector, NoteGate } from './noteGate';
+import { MissDetector, NoteGate, beatOffsetMs, hearsNote } from './noteGate';
 import { karplusStrong } from './karplus';
 import { midiToFrequency } from './musicTheory';
 import { OnsetDetector, SPECTRAL_WINDOW, StringOnsetDetector } from './onsetDetector';
@@ -99,4 +99,24 @@ test('StringOnsetDetector: щипок слышен, пока звенят дру
   }
   assert.ok(missed <= 4, `пропущено ${missed} из 44`);
   assert.ok(extra <= 4, `ложных ${extra}`);
+});
+
+test('hearsNote: щипок поверх звенящих струн засчитывается, соседняя нота — нет', () => {
+  const muddy = { frequency: null, clarity: 0.4 };
+  assert.equal(hearsNote({ ...muddy, struckMidi: 57 }, 57, 38, 0.78), true);
+  assert.equal(hearsNote({ ...muddy, struckMidi: 58 }, 57, 38, 0.78), false);
+  assert.equal(hearsNote({ ...muddy, struckMidi: null }, 57, 38, 0.78), false);
+  const clean = { frequency: midiToFrequency(57), struckMidi: null };
+  assert.equal(hearsNote({ ...clean, clarity: 0.95 }, 57, 38, 0.78), true);
+  assert.equal(hearsNote({ ...clean, clarity: 0.5 }, 57, 38, 0.78), false);
+});
+
+test('beatOffsetMs: задержка распознавания не считается опозданием ученика', () => {
+  assert.equal(beatOffsetMs(1010, 1200, 1000, 800), 10);
+  assert.equal(beatOffsetMs(970, 1170, 1000, 800), -30);
+  assert.equal(beatOffsetMs(1700, 1890, 1000, 800), -100);
+  // Быстрый темп: пока ноту узнавали, прошла следующая доля
+  assert.equal(beatOffsetMs(1020, 1220, 1300, 300), 20);
+  // Легато: щипок был давно, берём момент, когда услышали ноту
+  assert.equal(beatOffsetMs(200, 1020, 1000, 800), 20);
 });

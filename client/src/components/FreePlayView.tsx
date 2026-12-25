@@ -528,7 +528,7 @@ export const FreePlayView: React.FC<FreePlayViewProps> = ({
             {frame.active ? (frame.buzzing ? 'Неровный сигнал' : 'Чистая волна') : 'Ожидание звука'}
           </div>
         </div>
-        <svg viewBox="0 0 480 64" className="w-full h-14 overflow-visible">
+        <svg viewBox="0 0 480 64" className="w-full min-w-0 h-14 overflow-visible">
           <line x1={0} y1={32} x2={480} y2={32} stroke="rgba(148,163,184,0.18)" strokeWidth={1} />
           <polyline
             fill="none"

@@ -28,6 +28,7 @@ import type { TuningOffset } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { getEffectiveTuning } from '../audio/effectiveTuning';
+import { hearsNote } from '../audio/noteGate';
 import { playFretNote, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
 import { SingleNoteStaff } from './StaffNotation';
@@ -313,9 +314,7 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
     mode !== 'explore' &&
     !justSolved &&
     target !== null &&
-    centsToTarget !== null &&
-    Math.abs(centsToTarget) <= Math.max(28, settings.toleranceCents) &&
-    frame.clarity >= settings.minClarity;
+    hearsNote(frame, target.midi, Math.max(28, settings.toleranceCents), settings.minClarity);
 
   // Real-time mic evaluation (works in BOTH "find" and "sightread" modes!)
   useEffect(() => {
@@ -467,7 +466,7 @@ export const NoteTrainerView: React.FC<NoteTrainerViewProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-slate-400">Струна:</span>
               <select
                 value={stringFilter}

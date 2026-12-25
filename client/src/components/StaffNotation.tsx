@@ -6,6 +6,7 @@ import {
   midiToNoteInfo,
   type TuningOffset,
 } from '../audio/musicTheory';
+import { useIsPhone } from '../useDevice';
 
 /**
  * Maps pitch class 0..11 to diatonic step (0=C, 1=D, 2=E, 3=F, 4=G, 5=A, 6=B) + sharp flag.
@@ -93,9 +94,10 @@ export const StaffHighway: React.FC<StaffHighwayProps> = ({
   hideHints = false,
   onSelectStep,
 }) => {
+  const isPhone = useIsPhone();
   if (steps.length === 0) return null;
 
-  const width = 1000;
+  const width = isPhone ? 500 : 1000;
   const height = 112;
   const playLineX = 165;
   const stepSpacing = 88;

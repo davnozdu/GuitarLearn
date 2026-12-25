@@ -25,6 +25,7 @@ import type { TuningOffset } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { getEffectiveTuning } from '../audio/effectiveTuning';
+import { hearsNote } from '../audio/noteGate';
 import { playFretNote, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
 import { api } from '../api/client';
@@ -256,9 +257,7 @@ export const EarTrainingView: React.FC<EarTrainingViewProps> = ({
     running &&
     !justSolved &&
     target !== null &&
-    centsToTarget !== null &&
-    Math.abs(centsToTarget) <= Math.max(25, settings.toleranceCents) &&
-    frame.clarity >= settings.minClarity;
+    hearsNote(frame, target.midi, Math.max(25, settings.toleranceCents), settings.minClarity);
 
   // Real-time pitch detection loop
   useEffect(() => {

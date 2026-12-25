@@ -24,8 +24,9 @@ import {
 import type { PitchFrame } from '../audio/pitchEngine';
 import { evaluateLiveMentorFeedback } from '../audio/mentorEngine';
 import { INSTRUMENT_PRESETS, getRightHandHint } from '../audio/instrumentPresets';
-import { MissDetector, NoteGate, silenceFrame } from '../audio/noteGate';
+import { MissDetector, NoteGate, beatOffsetMs, silenceFrame } from '../audio/noteGate';
 import { getEffectiveTuning } from '../audio/effectiveTuning';
+import { revealOnSmallScreen } from '../useDevice';
 import { playSuccessPing } from '../audio/synth';
 import {
   DRUM_PATTERNS,
@@ -34,6 +35,7 @@ import {
 } from '../audio/drumGrooves';
 import { SPEED_DRILLS } from '../data/curriculum';
 import { Fretboard } from './Fretboard';
+import { PickOtherButton } from './PickOtherButton';
 import { TabHighway } from './TabHighway';
 import { StaffHighway } from './StaffNotation';
 import { LeftHandGuide } from './LeftHandGuide';
@@ -81,6 +83,8 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     tone: 'up' | 'steady' | 'down';
   } | null>(null);
 
+  const stageRef = useRef<HTMLElement | null>(null);
+  const pickerRef = useRef<HTMLElement | null>(null);
   const holdStartRef = useRef<number | null>(null);
   const cooldownUntilRef = useRef<number>(0);
   const lastBeatTimeRef = useRef<number>(0);
@@ -353,9 +357,12 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
       if (heldMs >= effectiveHoldMs) {
         // Measure timing offset against nearest metronome beat
         const beatMs = (60 / Math.max(30, bpm)) * 1000;
-        const sinceLastBeat = holdStartRef.current - lastBeatTimeRef.current;
-        const delta =
-          sinceLastBeat <= beatMs / 2 ? sinceLastBeat : sinceLastBeat - beatMs;
+        const delta = beatOffsetMs(
+          frame.onsetAt,
+          holdStartRef.current,
+          lastBeatTimeRef.current,
+          beatMs
+        );
         setLastTimingDeltaMs(Math.round(delta));
         timingDeltasRef.current.push(delta);
 
@@ -455,7 +462,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       {/* Fullscreen Zen / Music Stand Overlay */}
       {zenMode && (
-        <div className="fixed inset-0 z-50 bg-slate-950/98 backdrop-blur-xl flex flex-col justify-between p-4 sm:p-6 overflow-y-auto">
+        <div className="zen fixed inset-0 z-50 bg-slate-950/98 backdrop-blur-xl flex flex-col justify-between safe-pad overflow-y-auto">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
             <div className="flex items-center gap-3">
               <h2 className="text-lg sm:text-xl font-black text-white">{drill.title}</h2>
@@ -508,9 +515,9 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
             </div>
           </div>
 
-          <div className="my-auto py-4 space-y-4 max-w-6xl w-full mx-auto">
+          <div className="zen-stage my-auto py-4 space-y-4 max-w-6xl w-full mx-auto">
             {currentStep && (
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="zen-extra flex flex-wrap items-center justify-between gap-3">
                 <div className="flex-1 min-w-[240px] rounded-2xl border border-slate-800 bg-slate-900/75 px-4 py-3 flex items-center gap-3">
                   <div
                     className="flex h-10 w-10 items-center justify-center rounded-xl text-base font-black text-slate-950 shrink-0"
@@ -533,13 +540,15 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
             )}
 
             {settings.showStaffNotation && (
-              <StaffHighway
-                steps={drill.steps}
-                stepIndex={stepIndex}
-                active={active}
-                isMatched={isMatchedNow}
-                semitoneOffset={tuning}
-              />
+              <div className="zen-extra">
+                <StaffHighway
+                  steps={drill.steps}
+                  stepIndex={stepIndex}
+                  active={active}
+                  isMatched={isMatchedNow}
+                  semitoneOffset={tuning}
+                />
+              </div>
             )}
 
             <TabHighway
@@ -572,14 +581,14 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
             />
           </div>
 
-          <div className="text-center text-xs text-slate-500">
+          <div className="zen-extra text-center text-xs text-slate-500">
             Тренажёр скорости • Режим пюпитра • Нажмите Esc для выхода
           </div>
         </div>
       )}
 
       {/* Drill List */}
-      <aside className="lg:col-span-4 xl:col-span-3 space-y-2">
+      <aside ref={pickerRef} className="order-last lg:order-none lg:col-span-4 xl:col-span-3 space-y-2 scroll-mt-32">
         <div className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1 mb-2">
           Упражнения на технику и скорость
         </div>
@@ -589,7 +598,10 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
           return (
             <button
               key={item.id}
-              onClick={() => setDrillId(item.id)}
+              onClick={() => {
+                setDrillId(item.id);
+                revealOnSmallScreen(stageRef.current);
+              }}
               className={`w-full text-left rounded-2xl border p-3.5 transition cursor-pointer ${
                 isSelected
                   ? 'border-amber-400/60 bg-amber-500/10 shadow-lg shadow-amber-950/30'
@@ -612,7 +624,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
       </aside>
 
       {/* Main Speed Trainer */}
-      <section className="lg:col-span-8 xl:col-span-9 space-y-4">
+      <section ref={stageRef} className="min-w-0 lg:col-span-8 xl:col-span-9 space-y-4 scroll-mt-32">
         <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4 sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="max-w-xl">
@@ -621,6 +633,7 @@ export const SpeedTrainerView: React.FC<SpeedTrainerViewProps> = ({
                   <Zap className="w-3 h-3" />
                   Тренажёр скорости
                 </span>
+                <PickOtherButton label="Другое упражнение" targetRef={pickerRef} />
                 {personalBest > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
                     <Trophy className="w-3 h-3" />

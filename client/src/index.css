@@ -178,3 +178,72 @@
   background: rgba(100, 116, 139, 0.45);
   border-radius: 999px;
 }
+
+/* ---- Телефон и планшет ---- */
+
+/* Вырез, скруглённые углы и полоса «Домой» на iPhone/iPad */
+.app-shell {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+.app-header {
+  padding-top: env(safe-area-inset-top);
+}
+.app-bottom-nav {
+  padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+}
+.app-coach {
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: calc(5rem + env(safe-area-inset-bottom));
+}
+.safe-pad {
+  padding: max(0.75rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right))
+    max(0.75rem, env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
+}
+@media (min-width: 48rem) {
+  .app-shell {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .app-coach {
+    bottom: max(1.25rem, env(safe-area-inset-bottom));
+  }
+}
+/* Закреплённая шапка нужна только там, где под ней остаётся место для урока */
+@media (min-width: 48rem) and (min-height: 600px) {
+  .app-header {
+    position: sticky;
+    top: 0;
+  }
+}
+
+/* Пюпитр: отступ соседних блоков (space-y) не должен укорачивать полноэкранный слой */
+.zen {
+  margin: 0 !important;
+}
+/* Телефон боком: оставляем главное — табулатуру и гриф */
+@media (max-height: 500px) and (orientation: landscape) {
+  .zen-extra {
+    display: none;
+  }
+  .zen-stage {
+    max-width: 540px;
+    padding-block: 0.25rem;
+  }
+  .zen-stage svg {
+    min-width: 0;
+  }
+}
+
+/* Палец, а не мышь: кнопки не мельче 36 px, а поля от 16 px, иначе iPhone приближает страницу */
+@media (pointer: coarse) {
+  button {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+  }
+  input:not([type='range'], [type='checkbox'], [type='radio']),
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+}

@@ -102,7 +102,7 @@ export const PrePracticeTunerModal: React.FC<PrePracticeTunerModalProps> = ({
   const rightPegs = [3, 2, 1];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-950/85 backdrop-blur-md safe-pad overflow-y-auto">
       <div className="relative w-full max-w-2xl rounded-3xl border border-slate-700/80 bg-slate-900 p-5 sm:p-6 shadow-2xl shadow-black/70 space-y-5 my-auto">
         {/* Header */}
         <div className="flex items-start justify-between gap-3">

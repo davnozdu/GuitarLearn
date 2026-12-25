@@ -20,14 +20,13 @@ import {
 import {
   FINGER_INFO,
   NOTE_NAMES,
-  centsBetweenFrequencies,
   fretToMidi,
-  midiToFrequency,
   pickBestPositionForMidi,
 } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { getEffectiveTuning } from '../audio/effectiveTuning';
+import { hearsNote } from '../audio/noteGate';
 import { playFretNote, playMetronomeClick, playSuccessPing } from '../audio/synth';
 import { Fretboard } from './Fretboard';
 import { ChordBox } from './ChordBox';
@@ -222,16 +221,9 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
     }
 
     // Arpeggio string-by-string mode
-    if (mode === 'arpeggio' && activeArpeggioStep && frame.frequency) {
-      const targetFreq = midiToFrequency(
-        fretToMidi(
-          activeArpeggioStep.string,
-          activeArpeggioStep.fret,
-          tuning
-        )
-      );
-      const cents = Math.abs(centsBetweenFrequencies(frame.frequency, targetFreq));
-      if (cents <= settings.toleranceCents && frame.clarity >= settings.minClarity) {
+    if (mode === 'arpeggio' && activeArpeggioStep) {
+      const targetMidi = fretToMidi(activeArpeggioStep.string, activeArpeggioStep.fret, tuning);
+      if (hearsNote(frame, targetMidi, settings.toleranceCents, settings.minClarity)) {
         if (holdStartRef.current === null) holdStartRef.current = now;
         const held = now - holdStartRef.current;
         setHoldProgress(Math.min(1, held / settings.holdDurationMs));
@@ -344,7 +336,7 @@ export const ChordTrainerView: React.FC<ChordTrainerViewProps> = ({
             Контроль рук
           </button>
 
-          <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+          <div className="inline-flex flex-wrap rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
             {(
               [
                 ['strum', 'Бой (Хромаграмма)'],
