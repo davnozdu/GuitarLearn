@@ -21,6 +21,7 @@ export const EMPTY_FRAME: PitchFrame = {
   buzzing: false,
   chroma: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   onsetId: 0,
+  onsetAt: 0,
   struckMidi: null,
   waveform: new Array<number>(48).fill(0),
   timestamp: 0,

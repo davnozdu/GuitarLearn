@@ -179,7 +179,7 @@ export const MicCalibrationModal: React.FC<MicCalibrationModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="mic-calibration-title"
-      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-950/90 backdrop-blur-md p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-950/90 backdrop-blur-md safe-pad overflow-y-auto"
     >
       <div className="w-full max-w-lg rounded-3xl border border-slate-700/80 bg-slate-900 p-5 sm:p-6 shadow-2xl shadow-black/70 space-y-5 my-auto">
         <div className="flex items-start justify-between gap-3">

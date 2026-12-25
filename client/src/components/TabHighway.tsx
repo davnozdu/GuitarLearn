@@ -6,6 +6,7 @@ import {
   fretToNoteName,
   type TuningOffset,
 } from '../audio/musicTheory';
+import { useIsPhone } from '../useDevice';
 
 export interface TabHighwayProps {
   steps: NoteStep[];
@@ -38,9 +39,10 @@ export const TabHighway: React.FC<TabHighwayProps> = ({
   onSelectStep,
   compact = false,
 }) => {
+  const isPhone = useIsPhone();
   if (steps.length === 0) return null;
 
-  const width = 1000;
+  const width = isPhone ? 500 : 1000;
   const height = compact ? 132 : 152;
   const padTop = 20;
   const padBottom = 18;

@@ -33,6 +33,7 @@ import {
   type UserSettings,
 } from '../../shared/types';
 import { api } from './api/client';
+import { useKeepScreenAwake } from './useDevice';
 import { EMPTY_FRAME, useAudioEngine } from './audio/useAudioEngine';
 import { CALIBRATION_LISTEN, type CalibrationResult } from './audio/micCalibration';
 import {
@@ -203,6 +204,7 @@ export function App() {
     [calibrating, settings]
   );
   const audio = useAudioEngine(listenSettings);
+  useKeepScreenAwake(audio.connected);
   // Во время калибровки уроки и игры под окном не должны принимать её ноты за игру
   const playFrame = calibrating ? EMPTY_FRAME : audio.frame;
 
@@ -434,9 +436,9 @@ export function App() {
           : null;
 
   return (
-    <div className="min-h-screen flex flex-col pb-20 md:pb-0">
+    <div className="min-h-screen flex flex-col app-shell">
       {/* Clean, zero-overflow Top Navbar (only 4 primary sections + Settings/Logout icons!) */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-xl">
+      <header className="app-header z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-xl">
         <div className="mx-auto max-w-7xl px-3 sm:px-6 h-15 flex items-center justify-between gap-3">
           {/* Brand Logo */}
           <button
@@ -450,7 +452,7 @@ export function App() {
               <div className="text-base font-black tracking-tight text-white leading-none">
                 GuitarLearn
               </div>
-              <div className="hidden sm:block text-[10px] font-medium text-slate-400 mt-0.5">
+              <div className="hidden sm:max-md:block lg:block text-[10px] font-medium text-slate-400 mt-0.5">
                 {activePreset.shortLabel} • {activePreset.tuningLabel}
               </div>
             </div>
@@ -465,17 +467,17 @@ export function App() {
                 <button
                   key={item.id}
                   onClick={() => navigateToSection(item.id)}
-                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition cursor-pointer ${
+                  className={`inline-flex items-center gap-2 rounded-xl px-3 lg:px-4 py-2 text-xs lg:text-sm font-bold transition cursor-pointer ${
                     isActive
                       ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="hidden lg:block w-4 h-4" />
                   <span>{item.label}</span>
                   {item.id === 'songs' && (
                     <span
-                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                      className={`hidden lg:inline rounded-md px-1.5 py-0.5 text-[10px] font-black ${
                         isActive
                           ? 'bg-slate-950/20 text-slate-950'
                           : 'bg-slate-800 text-slate-400'
@@ -773,7 +775,7 @@ export function App() {
       </main>
 
       {/* Mobile Bottom Navigation Bar (4 big thumb-friendly tabs on phones) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-xl px-2 py-1.5">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800/90 bg-slate-950/95 backdrop-blur-xl px-2 pt-1.5 app-bottom-nav">
         <div className="grid grid-cols-4 gap-1 max-w-md mx-auto">
           {PRIMARY_NAV.map((item) => {
             const Icon = item.icon;

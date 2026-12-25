@@ -63,6 +63,7 @@ import {
 } from '../audio/voiceCoach';
 import { MissDetector, NoteGate, silenceFrame } from '../audio/noteGate';
 import { getEffectiveTuning } from '../audio/effectiveTuning';
+import { revealOnSmallScreen } from '../useDevice';
 import { playFretNote, playSuccessPing } from '../audio/synth';
 import {
   DRUM_PATTERNS,
@@ -74,6 +75,7 @@ import {
   triggerBackingBandBeat,
 } from '../audio/backingTrack';
 import { Fretboard } from './Fretboard';
+import { PickOtherButton } from './PickOtherButton';
 import { TabHighway } from './TabHighway';
 import { StaffHighway } from './StaffNotation';
 import { LeftHandGuide } from './LeftHandGuide';
@@ -249,6 +251,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const stopRecordingRef = useRef(onStopRecording);
   stopRecordingRef.current = onStopRecording;
   const previewTimerRef = useRef<number | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
+  const pickerRef = useRef<HTMLElement | null>(null);
   const previewRunningRef = useRef<boolean>(false);
   const effectiveBpmRef = useRef<number>(lesson?.bpm ?? settings.defaultBpm);
   const refVolRef = useRef<number>(settings.referenceVolume);
@@ -909,7 +913,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     <div className="space-y-4">
       {/* Fullscreen Zen / Music Stand Overlay («Режим пюпитра») */}
       {zenMode && (
-        <div className="fixed inset-0 z-50 bg-slate-950/98 backdrop-blur-xl flex flex-col justify-between p-4 sm:p-6 overflow-y-auto">
+        <div className="zen fixed inset-0 z-50 bg-slate-950/98 backdrop-blur-xl flex flex-col justify-between safe-pad overflow-y-auto">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
             <div className="flex items-center gap-3 min-w-0">
               <h2 className="text-lg sm:text-xl font-black text-white truncate">
@@ -978,9 +982,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             </div>
           </div>
 
-          <div className="my-auto py-4 space-y-4 max-w-6xl w-full mx-auto">
+          <div className="zen-stage my-auto py-4 space-y-4 max-w-6xl w-full mx-auto">
             {currentStep && !finishedSummary && (
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="zen-extra flex flex-wrap items-center justify-between gap-3">
                 <div
                   className={`flex-1 min-w-[260px] flex items-center gap-3 rounded-2xl border px-4 py-3 ${
                     liveMentor.tone === 'good'
@@ -1023,16 +1027,18 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             )}
 
             {settings.showStaffNotation && (
-              <StaffHighway
-                steps={lesson.steps}
-                stepIndex={stepIndex}
-                active={active || isPreviewPlaying}
-                isMatched={isTargetMatchedNow}
-                semitoneOffset={tuning}
-                hintOpacity={effectiveHintOpacity}
-                hideHints={effectiveHideGuide}
-                onSelectStep={handleSelectTabStep}
-              />
+              <div className="zen-extra">
+                <StaffHighway
+                  steps={lesson.steps}
+                  stepIndex={stepIndex}
+                  active={active || isPreviewPlaying}
+                  isMatched={isTargetMatchedNow}
+                  semitoneOffset={tuning}
+                  hintOpacity={effectiveHintOpacity}
+                  hideHints={effectiveHideGuide}
+                  onSelectStep={handleSelectTabStep}
+                />
+              </div>
             )}
 
             <TabHighway
@@ -1071,7 +1077,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             />
           </div>
 
-          <div className="text-center text-xs text-slate-500">
+          <div className="zen-extra text-center text-xs text-slate-500">
             Режим пюпитра • Сыграно нот: {stepIndex} из {lesson.steps.length} • Нажмите Esc для выхода
           </div>
         </div>
@@ -1109,6 +1115,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   onClick={() => {
                     if (task.actionTab === 'lessons' && task.lessonId) {
                       setSelectedLessonId(task.lessonId);
+                      revealOnSmallScreen(stageRef.current);
                     } else {
                       onNavigateTab(task.actionTab);
                     }
@@ -1146,7 +1153,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left sidebar: Lesson picker */}
-        <aside className="lg:col-span-4 xl:col-span-3 space-y-3">
+        <aside ref={pickerRef} className="order-last lg:order-none lg:col-span-4 xl:col-span-3 space-y-3 scroll-mt-32">
           <input
             type="text"
             value={searchQuery}
@@ -1177,7 +1184,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
               return (
                 <button
                   key={item.id}
-                  onClick={() => setSelectedLessonId(item.id)}
+                  onClick={() => {
+                    setSelectedLessonId(item.id);
+                    revealOnSmallScreen(stageRef.current);
+                  }}
                   className={`w-full text-left rounded-2xl border p-3.5 transition cursor-pointer ${
                     isSelected
                       ? 'border-emerald-500/60 bg-emerald-500/10 shadow-lg shadow-emerald-950/30'
@@ -1206,7 +1216,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         </aside>
 
         {/* Main trainer workspace */}
-        <section className="lg:col-span-8 xl:col-span-9 space-y-4">
+        <section ref={stageRef} className="min-w-0 lg:col-span-8 xl:col-span-9 space-y-4 scroll-mt-32">
           {/* Header & Controls */}
           <div className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1216,6 +1226,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                     {CATEGORY_LABELS[lesson.category]}
                   </span>
                   <span className="text-xs text-slate-400">{lesson.steps.length} шагов</span>
+                  <PickOtherButton label="Другой урок" targetRef={pickerRef} />
                 </div>
                 <h2 className="mt-1.5 text-xl sm:text-2xl font-bold text-white">
                   {lesson.title}
@@ -1896,7 +1907,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
                   </button>
                   {nextLessonInList && (
                     <button
-                      onClick={() => setSelectedLessonId(nextLessonInList.id)}
+                      onClick={() => {
+                        setSelectedLessonId(nextLessonInList.id);
+                        revealOnSmallScreen(stageRef.current);
+                      }}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-emerald-400 cursor-pointer"
                     >
                       Следующий урок

@@ -17,15 +17,14 @@ import {
   transposeChordDef,
 } from '../audio/chordEngine';
 import {
-  centsBetweenFrequencies,
   fretToMidi,
-  midiToFrequency,
   midiToNoteInfo,
   pickBestPositionForMidi,
 } from '../audio/musicTheory';
 import type { PitchFrame } from '../audio/pitchEngine';
 import { INSTRUMENT_PRESETS } from '../audio/instrumentPresets';
 import { getEffectiveTuning } from '../audio/effectiveTuning';
+import { hearsNote } from '../audio/noteGate';
 import { playFretNote, playSuccessPing } from '../audio/synth';
 import { ChordBox } from './ChordBox';
 import { Fretboard } from './Fretboard';
@@ -226,16 +225,10 @@ export const ArcadeGamesView: React.FC<ArcadeGamesViewProps> = ({
     chordScore.missingNotes.length === 0;
 
   // Live pitch for Note Sprint
-  const sprintFreq = midiToFrequency(sprintTarget.midi);
-  const sprintCents = frame.frequency
-    ? Math.round(centsBetweenFrequencies(frame.frequency, sprintFreq))
-    : null;
   const noteMatched =
     running &&
     game === 'note_sprint' &&
-    sprintCents !== null &&
-    Math.abs(sprintCents) <= Math.max(30, settings.toleranceCents) &&
-    frame.clarity >= settings.minClarity;
+    hearsNote(frame, sprintTarget.midi, Math.max(30, settings.toleranceCents), settings.minClarity);
 
   useEffect(() => {
     if (!running) return;

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { UserSettings } from '../../../shared/types';
 import type { PitchFrame } from '../audio/pitchEngine';
+import { useKeepScreenAwake } from '../useDevice';
 import { DRUM_PATTERNS, type DrumPatternId } from '../audio/drumGrooves';
 import {
   PrecisionMetronome,
@@ -75,6 +76,7 @@ export const MetronomeView: React.FC<MetronomeViewProps> = ({
   const [autoAccelStep, setAutoAccelStep] = useState(4);
 
   const [running, setRunning] = useState(false);
+  useKeepScreenAwake(running);
   const [tick, setTick] = useState<MetronomeTickEvent | null>(null);
   const [rhythmHits, setRhythmHits] = useState<RhythmHit[]>([]);
 
@@ -467,12 +469,12 @@ export const MetronomeView: React.FC<MetronomeViewProps> = ({
               <span>Каждый 4-й такт без звука</span>
             </label>
 
-            <div className="flex items-center gap-2">
+            <div className="min-w-0 flex items-center gap-2">
               <TrendingUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <select
                 value={autoAccelBars}
                 onChange={(e) => setAutoAccelBars(Number(e.target.value))}
-                className="flex-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-slate-200"
+                className="flex-1 min-w-0 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-slate-200"
               >
                 <option value={0}>Без авторазгона</option>
                 <option value={4}>Ускорять каждые 4 такта</option>

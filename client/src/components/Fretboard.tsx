@@ -246,8 +246,23 @@ export const Fretboard: React.FC<FretboardProps> = ({
     }`;
   }, [isWrongPress, targetStep, detectedPosition, leftHanded]);
 
+  // На телефоне гриф шире экрана: держим в кадре лад, который нужно прижать
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const focusX = fretCenterX(targetStep && !hideGuide ? targetStep.fret : 0) / width;
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!box || box.scrollWidth <= box.clientWidth + 1) return;
+    const x = focusX * box.scrollWidth;
+    const margin = box.clientWidth * 0.2;
+    if (x >= box.scrollLeft + margin && x <= box.scrollLeft + box.clientWidth - margin) return;
+    box.scrollTo({ left: x - box.clientWidth / 2, behavior: 'smooth' });
+  }, [focusX]);
+
   return (
-    <div className="w-full overflow-x-auto rounded-2xl border border-slate-800/90 bg-slate-900/75 p-2 sm:p-3 shadow-2xl shadow-black/40">
+    <div
+      ref={scrollRef}
+      className="w-full overflow-x-auto rounded-2xl border border-slate-800/90 bg-slate-900/75 p-2 sm:p-3 shadow-2xl shadow-black/40"
+    >
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-full min-w-[680px] select-none"

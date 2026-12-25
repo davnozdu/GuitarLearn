@@ -1,3 +1,4 @@
+import { centsBetweenFrequencies, midiToFrequency } from './musicTheory';
 import type { PitchFrame } from './pitchEngine';
 
 const OVERTONE_MS = 300;
@@ -91,6 +92,43 @@ export class MissDetector {
     this.wrongSince = null;
     this.lastMissAt = -Infinity;
   }
+}
+
+/**
+ * Звучит ли нужная нота: либо чисто слышна её высота, либо её только что щипнули поверх
+ * других звенящих струн (тогда детектор высоты слышит смесь).
+ */
+export function hearsNote(
+  frame: Pick<PitchFrame, 'frequency' | 'clarity' | 'struckMidi'>,
+  targetMidi: number,
+  toleranceCents: number,
+  minClarity: number
+): boolean {
+  if (frame.struckMidi === targetMidi) return true;
+  return (
+    frame.frequency !== null &&
+    frame.clarity >= minClarity &&
+    Math.abs(Math.round(centsBetweenFrequencies(frame.frequency, midiToFrequency(targetMidi)))) <=
+      toleranceCents
+  );
+}
+
+const MAX_RECOGNITION_MS = 350;
+
+/**
+ * На сколько мс нота разошлась с ближайшей долей (минус — раньше). Считаем от щипка: узнавание
+ * ноты занимает до 0,2 с, и это задержка тренажёра, а не ученика. heardAt — запас для легато.
+ */
+export function beatOffsetMs(
+  onsetAt: number,
+  heardAt: number,
+  lastBeatAt: number,
+  beatMs: number
+): number {
+  const sinceOnset = heardAt - onsetAt;
+  const playedAt = sinceOnset >= 0 && sinceOnset <= MAX_RECOGNITION_MS ? onsetAt : heardAt;
+  const since = playedAt - lastBeatAt;
+  return since - beatMs * Math.round(since / beatMs);
 }
 
 /** Тот же кадр, но без слышимой ноты: для подсказок, пока звучит эхо */

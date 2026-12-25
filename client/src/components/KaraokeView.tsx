@@ -29,6 +29,8 @@ import { playFretNote, playSuccessPing } from '../audio/synth';
 import { BUILTIN_KARAOKE_SONGS } from '../data/karaokeSongs';
 import { normalizeChordsOverLyrics, parseChordSongContent } from '../karaoke/songText';
 import { ChordBox } from './ChordBox';
+import { PickOtherButton } from './PickOtherButton';
+import { revealOnSmallScreen, useKeepScreenAwake } from '../useDevice';
 import { api } from '../api/client';
 
 interface KaraokeViewProps {
@@ -86,6 +88,10 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const stageRef = useRef<HTMLElement | null>(null);
+  const pickerRef = useRef<HTMLElement | null>(null);
+  // Автопрокрутка работает и без микрофона
+  useKeepScreenAwake(running);
   const holdStartRef = useRef<number | null>(null);
   const cooldownRef = useRef<number>(0);
   const bpmRef = useRef(bpm);
@@ -271,7 +277,7 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       {/* Left Sidebar: Song Picker + Add Custom Song */}
-      <aside className="lg:col-span-4 xl:col-span-3 space-y-3">
+      <aside ref={pickerRef} className="order-last lg:order-none lg:col-span-4 xl:col-span-3 space-y-3 scroll-mt-32">
         <button
           onClick={() => setShowAddModal(true)}
           className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-xs font-black text-slate-950 hover:bg-emerald-400 shadow-lg shadow-emerald-500/20 cursor-pointer"
@@ -295,7 +301,10 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
                 }`}
               >
                 <button
-                  onClick={() => setSelectedId(item.id)}
+                  onClick={() => {
+                    setSelectedId(item.id);
+                    revealOnSmallScreen(stageRef.current);
+                  }}
                   className="text-left flex-1 min-w-0 cursor-pointer"
                 >
                   <div className="text-sm font-bold text-white truncate">
@@ -321,11 +330,12 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
       </aside>
 
       {/* Main Karaoke Stage */}
-      <section className="lg:col-span-8 xl:col-span-9 space-y-4">
+      <section ref={stageRef} className="min-w-0 lg:col-span-8 xl:col-span-9 space-y-4 scroll-mt-32">
         {/* Top Controls Card */}
         <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
+              <PickOtherButton label="Другая песня" targetRef={pickerRef} />
               <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300 mb-1">
                 <Music className="w-3 h-3" />
                 Караоке с аккордами • Бой: {song.strummingPattern || 'Шестёрка'}
@@ -429,7 +439,7 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
         {/* Karaoke Stage: Lyrics (left) + Live Chord Diagrams (right) */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
           {/* Big Readable Lyrics + Inline Chords */}
-          <div className="xl:col-span-8 rounded-3xl border border-slate-800 bg-slate-950/85 p-5 sm:p-6 space-y-3.5 max-h-[560px] overflow-y-auto">
+          <div className="xl:col-span-8 rounded-3xl border border-slate-800 bg-slate-950/85 p-5 sm:p-6 space-y-3.5 max-h-[45vh] xl:max-h-[560px] overflow-y-auto">
             {parsed.lines.map((line, lineIdx) => {
               const isBlank =
                 line.segments.length === 0 ||
@@ -503,7 +513,7 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
           </div>
 
           {/* Sticky Right Panel: Current ChordBox + Next ChordBox + Manual Prev/Next */}
-          <div className="xl:col-span-4 rounded-3xl border border-slate-800 bg-slate-900/80 p-4 space-y-4 sticky top-28">
+          <div className="xl:col-span-4 rounded-3xl border border-slate-800 bg-slate-900/80 p-4 space-y-4 xl:sticky xl:top-28">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
                 Текущий аккорд
@@ -586,7 +596,7 @@ export const KaraokeView: React.FC<KaraokeViewProps> = ({
 
       {/* Modal: Paste Your Own Song with Chords */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm safe-pad">
           <div className="w-full max-w-2xl rounded-3xl border border-slate-700 bg-slate-900 p-5 sm:p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">

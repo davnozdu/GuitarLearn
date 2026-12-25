@@ -27,6 +27,8 @@ export interface PitchFrame {
   chroma: number[];        // 12-bin normalized chromagram (0=C..11=B) for real-time chord detection
   /** Счётчик щипков/ударов: увеличивается на каждом новом */
   onsetId: number;
+  /** Время последнего щипка (performance.now) */
+  onsetAt: number;
   /** Нота последнего щипка, даже если другие струны ещё звенят (перебор) */
   struckMidi: number | null;
   waveform: number[];      // 48 normalized samples (-1..1) for live oscilloscope
@@ -456,6 +458,7 @@ export class GuitarAudioEngine {
       rawPeak: peakOf(this.timeBuffer) / this.inputGain,
       waveform,
       onsetId: this.onsetId,
+      onsetAt: this.strikeAt,
       struckMidi: this.struckMidi,
       timestamp: now,
       frequency: null,
@@ -602,10 +605,10 @@ export class GuitarAudioEngine {
     return this.stream !== null;
   }
 
-  /** Returns true if browser confirmed noiseSuppression is disabled on active mic track */
   /** Название фактически открытого входа: по нему выбирается профиль калибровки */
   getInputLabel(): string {
-    return this.stream?.getAudioTracks()[0]?.label ?? '';
+    // Некоторые браузеры скрывают название: без запасного имени калибровку негде сохранить
+    return this.stream ? this.stream.getAudioTracks()[0]?.label || 'Микрофон' : '';
   }
 
   /** Система всё ещё обрабатывает звук, хотя мы просили этого не делать */
@@ -614,6 +617,7 @@ export class GuitarAudioEngine {
     return Boolean(s && (s.autoGainControl || s.noiseSuppression || s.echoCancellation));
   }
 
+  /** Returns true if browser confirmed noiseSuppression is disabled on active mic track */
   isBrowserNoiseSuppressionOff(): boolean | null {
     const track = this.stream?.getAudioTracks()[0];
     if (!track?.getSettings) return null;
